@@ -384,6 +384,49 @@ def test_explicit_digits_keep_two_zeroes_and_counter_reading() -> None:
     assert pyopenjtalk.g2p("〇円です。", kana=True) == "レーエンデス。"
 
 
+def test_gousha_uses_counter_accent_after_numerals_and_heiban_when_standalone() -> None:
+    """
+    数詞に続く「号車」は接尾助数詞として「ゴ」に核が乗り、単独の名詞一般では平板型で読まれることを確認する。
+
+    「号機」「号室」「号線」と異なり「号車」に接尾助数詞の行が欠けていたため、
+    名詞一般を平板型へ揃えても数詞直後で頭高型へ崩れないことを守る。
+    """
+
+    for text, expected_prosody in [
+        ("1号車", "^i[chigo]osha$"),
+        ("4号車", "^yo[Ngo]osha$"),
+        ("5号車", "^go[go]osha$"),
+        ("16号車", "^ju[urokugo]osha$"),
+        ("四号車", "^yo[Ngo]osha$"),
+        ("五号車", "^go[go]osha$"),
+        ("何号車", "^na[Ngo]osha$"),
+        ("グリーン車は、4号車と、5号車です。", "^gu[ri]iNshawa_yo[Ngo]oshato_go[go]oshadesU_$"),
+    ]:
+        features = pyopenjtalk.run_frontend(text)
+        gousha_features = [feature for feature in features if feature["string"] == "号車"]
+        assert len(gousha_features) >= 1
+        assert all(
+            feature["pos"] == "名詞"
+            and feature["pos_group1"] == "接尾"
+            and feature["pos_group2"] == "助数詞"
+            for feature in gousha_features
+        )
+        assert "".join(pyopenjtalk.g2p_prosody(text)) == expected_prosody
+
+    for standalone_text, expected_prosody in [
+        ("号車を確認する。", "^go[oshao#ka[kuniNsuru_$"),
+        ("この号車に乗る。", "^ko[no#go[oshani#no[ru_$"),
+        ("グリーン車の号車", "^gu[ri]iNshano#go[osha$"),
+    ]:
+        features = pyopenjtalk.run_frontend(standalone_text)
+        gousha_features = [feature for feature in features if feature["string"] == "号車"]
+        assert len(gousha_features) == 1
+        assert gousha_features[0]["pos"] == "名詞"
+        assert gousha_features[0]["pos_group1"] == "一般"
+        assert gousha_features[0]["acc"] == 0
+        assert "".join(pyopenjtalk.g2p_prosody(standalone_text)) == expected_prosody
+
+
 @pytest.mark.parametrize(
     "written,positional",
     [
