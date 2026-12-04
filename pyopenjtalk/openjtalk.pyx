@@ -2444,10 +2444,16 @@ def _apply_original_rule_before_chaining(
     index = 0
     while index < len(njd_features):
         start = index
+        # ユーザー辞書で一般名詞として登録された語や読み保護付きの「〇」は、数詞列の桁へ巻き込まない
         while (
             index < len(njd_features)
             and njd_features[index]["string"] in digit_characters
             and len(njd_features[index]["string"]) == 1
+            and njd_features[index]["pos_group3"] != "読み保護"
+            and (
+                njd_features[index]["pos_group1"] == "数"
+                or (njd_features[index]["string"] == "〇" and njd_features[index]["pos"] == "記号")
+            )
         ):
             index += 1
         if index == start:
@@ -2460,10 +2466,28 @@ def _apply_original_rule_before_chaining(
             is_number = is_number or following["pos_group2"] == "助数詞"
             # 「〇〇〇-一二三四-五六七八」の先頭も、区切りの後に数字が続く番号として扱う
             if following["string"] in "−－ー‐‑‒–—-" and index + 1 < len(njd_features):
-                is_number = is_number or njd_features[index + 1]["string"] in digit_characters
+                after_separator = njd_features[index + 1]
+                is_number = is_number or (
+                    after_separator["string"] in digit_characters
+                    and len(after_separator["string"]) == 1
+                    and after_separator["pos_group3"] != "読み保護"
+                    and (
+                        after_separator["pos_group1"] == "数"
+                        or (after_separator["string"] == "〇" and after_separator["pos"] == "記号")
+                    )
+                )
         # 「〇一二〇-九九九-〇〇〇」の最後の組と、「一,〇〇〇」の3桁区切りの後の組も、数字の後の区切りに続く数として扱う
         if start >= 2 and njd_features[start - 1]["string"] in "−－ー‐‑‒–—-，":
-            is_number = is_number or njd_features[start - 2]["string"] in digit_characters
+            before_separator = njd_features[start - 2]
+            is_number = is_number or (
+                before_separator["string"] in digit_characters
+                and len(before_separator["string"]) == 1
+                and before_separator["pos_group3"] != "読み保護"
+                and (
+                    before_separator["pos_group1"] == "数"
+                    or (before_separator["string"] == "〇" and before_separator["pos"] == "記号")
+                )
+            )
         # 「〇円」の単独の〇は数値のレーを保ち、2桁以上の番号に含まれる〇だけをゼロへ戻す
         if is_number is True and index - start > 1:
             for zero_index in range(start, index):
@@ -2677,6 +2701,8 @@ def _apply_original_rule_before_chaining(
             modify_numeral_reading is True
             and njd["string"] == "〇"
             and next_njd["string"] == "〇"
+            and njd["pos_group3"] != "読み保護"
+            and next_njd["pos_group3"] != "読み保護"
             and i not in numeral_zero_indices
             and i + 1 not in numeral_zero_indices
         ):

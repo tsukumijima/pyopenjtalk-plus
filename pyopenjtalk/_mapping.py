@@ -157,7 +157,11 @@ def mark_user_dictionary_reading_protection(
     if any(reading_protection) is False:
         return
 
-    feature_char_spans = njd_feature_char_spans(njd_features, morphs)
+    feature_char_spans = njd_feature_char_spans(
+        njd_features,
+        morphs,
+        reading_protection=reading_protection,
+    )
     morph_index = 0
     for feature, feature_char_span in zip(njd_features, feature_char_spans, strict=True):
         feature_start, feature_end = feature_char_span
@@ -437,16 +441,18 @@ def make_phoneme_mapping(
 
         # NJD が位取り文字を挿入・吸収する数詞列は、個々のノード数から morph 消費数を決められない
         ## 入力側の数字と NJD 側の数詞をブロック単位で対応付け、各入力範囲を一度だけ割り当てる
-        if _is_njd_number_surface(current_surface) is True and _is_njd_number_morph(morph) is True:
+        reading_protection = inference_jtalk.userdic_reading_protection
+        if (
+            base_entry["pos_group1"] in ("数", "副詞可能")
+            and _is_njd_number_surface(current_surface) is True
+            and _is_njd_number_morph(morph, reading_protection=reading_protection) is True
+        ):
             number_block_end_base_idx = base_idx
             while (
                 number_block_end_base_idx < len(base_mapping)
+                and base_mapping[number_block_end_base_idx]["pos_group1"] in ("数", "副詞可能")
                 and _is_njd_number_surface(base_mapping[number_block_end_base_idx]["surface"])
                 is True
-                and (
-                    number_block_end_base_idx == base_idx
-                    or base_mapping[number_block_end_base_idx]["pos_group1"] != "固有名詞"
-                )
                 and (
                     number_block_end_base_idx == base_idx
                     or base_mapping[number_block_end_base_idx - 1]["surface"].endswith("ー")
@@ -466,6 +472,7 @@ def make_phoneme_mapping(
                 morph_idx,
                 [entry["surface"] for entry in number_entries],
                 next_surface,
+                reading_protection=reading_protection,
             )
             number_assignments = _align_njd_number_block(
                 [entry["surface"] for entry in number_entries],
@@ -860,6 +867,8 @@ def check_caller_char_spans(
 def njd_feature_char_spans(
     njd_features: list[NJDFeature],
     morphs: list[MeCabMorph],
+    *,
+    reading_protection: tuple[bool, ...] = (),
 ) -> list[tuple[int, int]]:
     """
     NJD 形態素へ解析対象文字列上の半開区間を対応付ける。
@@ -867,6 +876,7 @@ def njd_feature_char_spans(
     Args:
         njd_features (list[NJDFeature]): NJD 処理後の形態素列
         morphs (list[MeCabMorph]): 同じ解析から得た MeCab 形態素列
+        reading_protection (tuple[bool, ...]): ユーザー辞書ごとの読み保護フラグ
 
     Returns:
         list[tuple[int, int]]: NJD 形態素ごとの文字位置
@@ -897,7 +907,7 @@ def njd_feature_char_spans(
         # 数詞列は位取りの挿入とゼロの吸収を含むため、句読点で区切られたブロックごとに対応させる
         if (
             _is_njd_number_feature(njd_features[feature_index]) is True
-            and _is_njd_number_morph(morph) is True
+            and _is_njd_number_morph(morph, reading_protection=reading_protection) is True
         ):
             feature_end = feature_index
             while (
@@ -913,6 +923,7 @@ def njd_feature_char_spans(
                 morph_index,
                 [feature["string"] for feature in njd_features[feature_index:feature_end]],
                 next_surface,
+                reading_protection=reading_protection,
             )
             number_assignments = _align_njd_number_block(
                 [feature["string"] for feature in njd_features[feature_index:feature_end]],
@@ -1419,30 +1430,44 @@ def _is_njd_number_surface(surface: str) -> bool:
     )
 
 
-def _is_njd_number_morph(morph: MeCabMorph, *, is_group_separator_allowed: bool = False) -> bool:
+def _is_njd_number_morph(
+    morph: MeCabMorph,
+    *,
+    is_group_separator_allowed: bool = False,
+    reading_protection: tuple[bool, ...] = (),
+) -> bool:
     """
     NJD が数詞列として変換する MeCab 形態素かを返す。
 
     Args:
         morph (MeCabMorph): 判定対象の MeCab 形態素
         is_group_separator_allowed (bool): NJD が吸収した桁区切りのカンマも数詞列に含めるか
+        reading_protection (tuple[bool, ...]): ユーザー辞書ごとの読み保護フラグ
 
     Returns:
         bool: 品詞が数で、変換する数字または吸収した桁区切りのカンマなら True
     """
 
+    if len(morph["features"]) <= 2:
+        return False
+    # 読み保護付きのユーザー辞書で記号として登録された「〇」は、NJD 側でも数詞へ変換されない
+    is_protected_symbol = (
+        morph["features"][1] == "記号"
+        and 1 <= morph["dictionary_index"] <= len(reading_protection)
+        and reading_protection[morph["dictionary_index"] - 1] is True
+    )
     return (
-        len(morph["features"]) > 2
-        and (
-            morph["features"][2] == "数"
-            # 単独の「〇」は MeCab が記号として返しても、NJD が隣の数字とまとめて数へ変える
-            or (morph["surface"] in ("〇", "○") and morph["features"][1] == "記号")
+        morph["features"][2] == "数"
+        # 単独の「〇」は MeCab が記号として返しても、NJD が隣の数字とまとめて数へ変える
+        or (
+            morph["surface"] in ("〇", "○")
+            and morph["features"][1] == "記号"
+            and is_protected_symbol is False
         )
-        and (
-            morph["surface"] in _NJD_NUMBER_MORPH_SURFACE_KEYS
-            or _is_njd_number_surface(morph["surface"]) is True
-            or (is_group_separator_allowed is True and morph["surface"] in (",", "，"))
-        )
+    ) and (
+        morph["surface"] in _NJD_NUMBER_MORPH_SURFACE_KEYS
+        or _is_njd_number_surface(morph["surface"]) is True
+        or (is_group_separator_allowed is True and morph["surface"] in (",", "，"))
     )
 
 
@@ -1487,6 +1512,8 @@ def _collect_njd_number_morphs(
     morph_start: int,
     feature_surfaces: list[str],
     next_surface: str,
+    *,
+    reading_protection: tuple[bool, ...] = (),
 ) -> tuple[list[int], int]:
     """
     数詞列が消費する入力形態素を、後続の日付や吸収された長音も考慮して集める。
@@ -1497,6 +1524,7 @@ def _collect_njd_number_morphs(
         morph_start (int): 数詞列の入力側の開始添字
         feature_surfaces (list[str]): 連続する出力側の数詞表層
         next_surface (str): 数詞列の直後の表層 (末尾の場合は空文字列)
+        reading_protection (tuple[bool, ...]): ユーザー辞書ごとの読み保護フラグ
 
     Returns:
         tuple[list[int], int]: 数詞へ割り当てる形態素添字と、消費範囲の終端
@@ -1527,7 +1555,12 @@ def _collect_njd_number_morphs(
                         leading_key = {"十": "一〇", "二十": "二〇"}.get(leading_key, leading_key)
                     number_key = ""
                     for following_morph in morphs[following : compound_range[1]]:
-                        if _is_njd_number_morph(following_morph) is False:
+                        if (
+                            _is_njd_number_morph(
+                                following_morph, reading_protection=reading_protection
+                            )
+                            is False
+                        ):
                             break
                         number_key += _njd_number_alignment_key(following_morph["surface"])
                     # 「24日」の先頭の2は「二十」へ残し、次の「四日」へまとめて渡さない
@@ -1538,7 +1571,9 @@ def _collect_njd_number_morphs(
             continue
         if (
             _is_njd_number_morph(
-                number_morph, is_group_separator_allowed=is_group_separator_allowed
+                number_morph,
+                is_group_separator_allowed=is_group_separator_allowed,
+                reading_protection=reading_protection,
             )
             is False
         ):

@@ -220,8 +220,86 @@ def test_protected_repeated_placeholder_reading_survives_njd_rules(tmp_path: Pat
         assert len(placeholders) == 2
         assert all(feature.get("is_reading_protected") is True for feature in placeholders)
         assert all(feature["read"] == "カク" for feature in placeholders)
-        assert all(feature["pron"] == "カク" for feature in placeholders)
+        # NJD 前処理による「マル」上書きを避けたことで、NJD の無声化処理が「カク」へ本来どおり適用される
+        assert all(feature["pron"].replace("’", "") == "カク" for feature in placeholders)
         assert all(feature["mora_size"] == 2 for feature in placeholders)
+    finally:
+        pyopenjtalk.unset_user_dict()
+
+
+@pytest.mark.parametrize(
+    ("pos_columns", "is_reading_protected", "expected_zero_pos", "expected_609_kana"),
+    [
+        ("名詞,一般,*,*,*,*", True, "名詞", "ロクレイキュー"),
+        ("名詞,一般,*,*,*,*", False, "名詞", "ロクレイキュー"),
+        ("記号,一般,*,*,*,*", True, "記号", "ロク〇キュー"),
+    ],
+)
+def test_user_dictionary_kanji_zero_in_digits_preserves_alignment_and_reading(
+    tmp_path: Path,
+    pos_columns: str,
+    is_reading_protected: bool,
+    expected_zero_pos: str,
+    expected_609_kana: str,
+) -> None:
+    """
+    ユーザー辞書に「〇」を一般名詞または読み保護付きの記号として登録した状態で、
+    漢数字に挟まれた「六〇九」や「一〇〇一号室」を解析しても、NJD 前処理が「〇」を数詞へ書き換えず、
+    文字位置のアライメントと登録した読み・品詞および後続の「号室」の読みが保たれることを確認する。
+    """
+
+    user_csv = tmp_path / "kanji_zero.csv"
+    user_dic = tmp_path / "kanji_zero.dic"
+    user_csv.write_text(
+        f"〇,1345,1345,0,{pos_columns},〇,レイ,レイ,1/2,C3\n",
+        encoding="utf-8",
+    )
+
+    try:
+        pyopenjtalk.mecab_dict_index(str(user_csv), str(user_dic))
+        pyopenjtalk.update_global_jtalk_with_user_dict(
+            [
+                UserDictionaryEntry(
+                    dic_path=str(user_dic),
+                    is_reading_protected=is_reading_protected,
+                )
+            ]
+        )
+
+        # 「六〇九」では「〇」が数詞へ上書きされず、g2p_mapping() と g2p_mapping_prosody() の文字位置が一致する
+        features_609 = pyopenjtalk.run_frontend("六〇九")
+        zero_609 = next(feature for feature in features_609 if feature["string"] == "〇")
+        assert zero_609["pos"] == expected_zero_pos
+        assert zero_609["pron"].replace("’", "") == "レイ"
+        assert zero_609.get("is_reading_protected") is is_reading_protected
+        assert pyopenjtalk.g2p("六〇九", kana=True) == expected_609_kana
+
+        mapping_609 = pyopenjtalk.g2p_mapping("六〇九")
+        assert [(entry["surface"], entry["char_span"]) for entry in mapping_609] == [
+            ("六", (0, 1)),
+            ("〇", (1, 2)),
+            ("九", (2, 3)),
+        ]
+        prosody_609 = pyopenjtalk.g2p_mapping_prosody("六〇九")
+        assert [(entry["surface"], entry["char_span"]) for entry in prosody_609] == [
+            ("六", (0, 1)),
+            ("〇", (1, 2)),
+            ("九", (2, 3)),
+        ]
+
+        # 「一〇〇一号室」でも数詞ブロックと入力形態素がずれず、後続の「号室」へ読み保護や登録読みが誤爆しない
+        features_room = pyopenjtalk.run_frontend("一〇〇一号室")
+        room_suffix = next(feature for feature in features_room if feature["string"] == "号室")
+        assert room_suffix["pron"].replace("’", "") == "ゴーシツ"
+        assert room_suffix.get("is_reading_protected") is False
+        prosody_room = pyopenjtalk.g2p_mapping_prosody("一〇〇一号室")
+        assert [(entry["surface"], entry["char_span"]) for entry in prosody_room] == [
+            ("一", (0, 1)),
+            ("〇", (1, 2)),
+            ("〇", (2, 3)),
+            ("一", (3, 4)),
+            ("号室", (4, 6)),
+        ]
     finally:
         pyopenjtalk.unset_user_dict()
 

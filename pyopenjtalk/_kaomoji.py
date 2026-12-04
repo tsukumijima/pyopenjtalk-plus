@@ -114,8 +114,16 @@ def silence_kaomoji(
     source_spans = build_caller_text_spans_by_mecab_character(
         normalized, raw_text, normalize_mode, inference_jtalk=jtalk
     )
-    features = _split_symbol_features(features, morphs)
-    feature_spans = njd_feature_char_spans(features, morphs)
+    features = _split_symbol_features(
+        features,
+        morphs,
+        reading_protection=jtalk.userdic_reading_protection,
+    )
+    feature_spans = njd_feature_char_spans(
+        features,
+        morphs,
+        reading_protection=jtalk.userdic_reading_protection,
+    )
     accepted: list[tuple[int, int]] = []
     for core_start, core_end, start, end in parts:
         core_indices = [
@@ -211,7 +219,10 @@ def silence_kaomoji(
 
 
 def _split_symbol_features(
-    features: list[NJDFeature], morphs: list[MeCabMorph]
+    features: list[NJDFeature],
+    morphs: list[MeCabMorph],
+    *,
+    reading_protection: tuple[bool, ...] = (),
 ) -> list[NJDFeature]:
     """
     複数の顔文字にまたがる記号の NJD ノードを、MeCab の文字範囲ごとに分ける。
@@ -220,12 +231,17 @@ def _split_symbol_features(
     Args:
         features (list[NJDFeature]): NJD 処理後の形態素列
         morphs (list[MeCabMorph]): 同じ解析から得た MeCab 形態素列
+        reading_protection (tuple[bool, ...]): ユーザー辞書ごとの読み保護フラグ
 
     Returns:
         list[NJDFeature]: 記号の結合ノードを分割した形態素列
     """
 
-    spans = njd_feature_char_spans(features, morphs)
+    spans = njd_feature_char_spans(
+        features,
+        morphs,
+        reading_protection=reading_protection,
+    )
     result: list[NJDFeature] = []
     morph_index = 0
     for feature, (start, end) in zip(features, spans, strict=True):
