@@ -1,7 +1,7 @@
 import difflib
 import unicodedata
 from threading import Lock, local
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from sudachipy import dictionary, tokenizer
 
@@ -310,7 +310,12 @@ def get_sudachi_tokenizer() -> tokenizer.Tokenizer:
         with _SUDACHI_DICTIONARY_LOCK:
             if _SUDACHI_DICTIONARY is None:
                 _SUDACHI_DICTIONARY = dictionary.Dictionary()
-        sudachi_tokenizer = _SUDACHI_DICTIONARY.create()
+        # SudachiPy 0.7.0 以降は Dictionary.create() が非推奨のため、tokenizer() があれば優先して呼ぶ (0.6.x との互換維持)
+        create_tokenizer = getattr(_SUDACHI_DICTIONARY, "tokenizer", None)
+        if callable(create_tokenizer):
+            sudachi_tokenizer = cast(tokenizer.Tokenizer, create_tokenizer())
+        else:
+            sudachi_tokenizer = _SUDACHI_DICTIONARY.create()
         _SUDACHI_TOKENIZER_LOCAL.tokenizer = sudachi_tokenizer
     return sudachi_tokenizer
 
