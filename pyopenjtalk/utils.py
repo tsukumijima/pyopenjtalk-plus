@@ -951,6 +951,46 @@ def predict_nani_reading(njd_features: list[NJDFeature]) -> list[NJDFeature]:
     if any(feature["orig"] == "何" for feature in njd_features) is False:
         return njd_features
 
+    # OpenJTalk の njd_set_digit_rule_counter_words と対応し、一般名詞や接尾辞でも数詞直後で助数詞として扱う語
+    general_noun_counters: frozenset[str] = frozenset(
+        {
+            "機種",
+            "区画",
+            "区間",
+            "グループ",
+            "市",
+            "種目",
+            "選",
+            "センチメートル",
+            "家族",
+            "カップ",
+            "系統",
+            "工程",
+            "項目",
+            "シーベルト",
+            "世帯",
+            "打席",
+            "段階",
+            "チーム",
+            "地区",
+            "地点",
+            "店舗",
+            "フィート",
+            "ヘルツ",
+            "場所",
+            "ユーロ",
+            "役",
+            "玉",
+            "レーン",
+            "アンダー",
+            "部屋",
+            "試合",
+            "里",
+            "ＤＫ",
+            "ＬＤＫ",
+        }
+    )
+
     for feature_index, current_feature in enumerate(njd_features):
         if current_feature["orig"] != "何":
             continue
@@ -974,7 +1014,21 @@ def predict_nani_reading(njd_features: list[NJDFeature]) -> list[NJDFeature]:
             and njd_features[feature_index - 2]["string"].endswith("分")
             and njd_features[feature_index - 2]["pron"].endswith("ブン")
         )
-        if is_fraction_numerator is True:
+        # NJD の数詞処理が助数詞との結びつきを確定させた「何」 (「何世帯」「何チーム」「何DK」「何選」など) は「ナン」を保つ
+        ## 単なる名詞連続の自動結合 (「何くそ」「何料理」「何味」など) を誤って固定しないよう、後続が助数詞として働く場合に限る
+        is_counter_after_nan = next_feature is not None and (
+            next_feature["pos_group2"] == "助数詞"
+            or next_feature["string"] in general_noun_counters
+        )
+        is_counter_nan = (
+            current_feature["pos_group1"] == "数"
+            and current_feature["read"] == "ナン"
+            and current_feature["chain_flag"] != 1
+            and is_counter_after_nan is True
+            and next_feature is not None
+            and next_feature["chain_flag"] == 1
+        )
+        if is_fraction_numerator is True or is_counter_nan is True:
             is_read_nan = 1
         elif is_high_confidence_nani is True:
             is_read_nan = 0

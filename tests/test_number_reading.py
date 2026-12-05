@@ -2673,3 +2673,266 @@ def test_postal_numbers_and_addresses_across_all_47_prefectures(
         and features[index + 1]["string"] == "の"
     )
     assert features[lot_index]["chain_flag"] == 0
+
+
+@pytest.mark.parametrize(
+    "text,prosody",
+    [
+        # 航空便名と先頭「百」「千」の句境界
+        ("JAL123便", "^ja]ru#hya[kuni]juu#sa[NbiN$"),
+        ("ANA123便", "^e[ienue]i#hya[kuni]juu#sa[NbiN$"),
+        ("JAL1234便", "^ja]ru#se]N#ni[hyakUsa]Njuu#yo[NbiN$"),
+        ("JAL105便", "^ja]ru#hya[kugobiN$"),
+        ("合計123円", "^go[okee#hya[ku#ni]juu#sa]NeN$"),
+        ("国道123号", "^ko[kudoo#hya[ku#ni]juu#sa]Ngoo$"),
+        ("西暦1999年", "^se[erekI#se]N#kyu]uhyakU#kyu]ujuu#kyu]uneN$"),
+        ("第123回", "^da]i#hya[ku#ni]juu#sa[Nka]i$"),
+        ("約120人", "^ya]kU#hya[ku#ni[ju]uniN$"),
+        # 序数の「第○日」は「ヨッカ」「ハツカ」に変えず、「第12日」も前部末型を保つ
+        ("第12日", "^da]i#ju[uni]nichi$"),
+        ("第14日", "^da]i#ju[uyo]Nnichi$"),
+        ("第20日", "^da]i#ni[ju]unichi$"),
+        ("第24日", "^da]i#ni]juu#yo]Nnichi$"),
+        # 派生語 (「〜時間目」「〜年目」「〜幕目」「〜人前」「〜分丈」「何分袖」「4畳半」) と間取り (「10DK」「10LDK」)
+        ("1時間目が", "^i[chijikaNme]ga$"),
+        ("三時間目が", "^sa[NjikaNme]ga$"),
+        ("何時間目が", "^na[NjikaNme]ga$"),
+        ("1年目が", "^i[chineNme]ga$"),
+        ("3年目が", "^sa[NneNme]ga$"),
+        ("千年目が", "^se[NneNme]ga$"),
+        ("万年目が", "^ma[NneNme]ga$"),
+        ("何年目が", "^na[NneNme]ga$"),
+        ("一幕目が", "^hI[tomakume]ga$"),
+        ("二人前が", "^fU[tarimaega$"),
+        ("十人前が", "^ju[uniNmaega$"),
+        ("千人前が", "^se[NniNmaega$"),
+        ("1分丈", "^i[chibu]take$"),
+        ("三分丈", "^sa[Nbu]take$"),
+        ("四分丈", "^yo[Nbu]take$"),
+        ("7分丈", "^shI[chibu]take$"),
+        ("何分丈", "^na[Nbu]take$"),
+        ("何分袖", "^na[Nbu]sode$"),
+        ("4畳半", "^yo[jo]ohaN$"),
+        ("10DK", "^ju[udiike]e$"),
+        ("10LDK", "^ju[uerudiike]e$"),
+        # 助数詞の型 (平板・尾高・助数詞1拍目核・前部末型)
+        ("1層が", "^i[clsooga$"),
+        ("2層が", "^ni[sooga$"),
+        ("20層が", "^ni[juclsooga$"),
+        ("何層が", "^na[Nsooga$"),
+        ("23年", "^ni]juu#sa[NneN$"),
+        ("13年", "^ju[usa]NneN$"),
+        ("6冊が", "^ro[kUsatsu]ga$"),
+        ("100冊が", "^hya[kUsatsu]ga$"),
+        ("6室が", "^ro[kUshitsu]ga$"),
+        ("6足が", "^ro[kUsoku]ga$"),
+        ("8足が", "^ha[clsoku]ga$"),
+        ("11足が", "^ju[uiclsoku]ga$"),
+        ("6口が", "^ro[clkUchi]ga$"),
+        ("8口が", "^ha[clkUchi]ga$"),
+        ("10口が", "^ju]clkUchiga$"),
+        ("8客が", "^ha[chIkyaku]ga$"),
+        ("8脚が", "^ha[chIkyaku]ga$"),
+        ("6滴が", "^ro[kUteki]ga$"),
+        ("8鉢が", "^ha[clpachi]ga$"),
+        ("100日が", "^hya[kunichi]ga$"),
+        ("1通が", "^i[cltsu]uga$"),
+        ("11通が", "^ju[ui]cltsuuga$"),
+        ("1合", "^i[chigo]o$"),
+        ("6合", "^ro[kugo]o$"),
+        ("17合", "^ju[unanago]o$"),
+        ("1貫", "^i[clka]N$"),
+        ("3貫", "^sa[Nka]N$"),
+        ("10貫", "^ju[clka]N$"),
+        ("1寸", "^i[clsu]N$"),
+        ("10寸", "^ji[clsu]N$"),
+        ("何回", "^na]Nkai$"),
+        ("何選", "^na]NseN$"),
+        ("15着が", "^ju[ugochaku]ga$"),
+        ("何着", "^na]Nchaku$"),
+    ],
+)
+def test_counter_and_place_prefix_accents(text: str, prosody: str) -> None:
+    """
+    前の語に続く先頭の「百」「千」の句境界、航空便名の位取り結合、序数の「第○日」、
+    および各助数詞とその派生語・疑問数詞のアクセントが規則どおりになることを確認する。
+    """
+
+    assert _prosody(text) == prosody
+
+
+@pytest.mark.parametrize(
+    "text,reading,prosody",
+    [
+        ("何家族", "ナンカゾク", "^na[Nka]zoku$"),
+        ("何世帯", "ナンセタイ", "^na[Nse]tai$"),
+        ("何チーム", "ナンチーム", "^na[Nchi]imu$"),
+        ("何グループ", "ナングループ", "^na[Nguru]upu$"),
+        ("何センチメートル", "ナンセンチメートル", "^na[NseNchime]etoru$"),
+        ("何打席", "ナンダセキ", "^na[Nda]seki$"),
+        ("何段階", "ナンダンカイ", "^na[Nda]Nkai$"),
+        ("何ユーロ", "ナンユーロ", "^na[Nyu]uro$"),
+        ("何レーン", "ナンレーン", "^na[Nre]eN$"),
+        ("何DK", "ナンディーケー", "^na[Ndiike]e$"),
+        # 助数詞でない一般名詞の前の「何」は「ナニ」を保つ
+        ("何料理", "ナニリョーリ", "^na[niryo]ori$"),
+        ("何味", "ナニアジ", "^na[ni]aji$"),
+    ],
+)
+def test_nani_before_general_noun_counters(text: str, reading: str, prosody: str) -> None:
+    """
+    一般名詞として解析される助数詞の直前の「何」が「ナニ」へ上書きされず「ナン」と読まれ、
+    助数詞でない一般名詞の前の「何」には影響しないことを確認する。
+    """
+
+    assert _g2p(text, kana=True) == reading
+    assert _prosody(text) == prosody
+
+
+def test_explicit_chain_flag_on_hyaku_and_sen_is_preserved() -> None:
+    """
+    辞書が16列目で連結フラグを明示した「百」「千」は、位取り数詞の先頭句切り規則で上書きされないことを確認する。
+    """
+
+    jtalk = pyopenjtalk.OpenJTalk(dn_mecab=pyopenjtalk.OPEN_JTALK_DICT_DIR)
+    hyaku_features = jtalk.run_njd_from_mecab(
+        [
+            "合計,名詞,サ変接続,*,*,*,*,合計,ゴウケイ,ゴーケー,0/4,C2",
+            "百,名詞,数,*,*,*,*,百,ヒャク,ヒャク,2/2,C3,1",
+            "二,名詞,数,*,*,*,*,二,ニ,ニ,1/1,C3",
+            "十,名詞,数,*,*,*,*,十,ジュウ,ジュー,1/2,C3",
+            "三,名詞,数,*,*,*,*,三,サン,サン,0/2,C3",
+            "円,名詞,接尾,助数詞,*,*,*,円,エン,エン,1/2,C3",
+        ]
+    )
+    assert hyaku_features[1]["string"] == "百"
+    assert hyaku_features[1]["chain_flag"] == 1
+
+    sen_features = jtalk.run_njd_from_mecab(
+        [
+            "西暦,名詞,一般,*,*,*,*,西暦,セイレキ,セーレキ,0/4,C2",
+            "千,名詞,数,*,*,*,*,千,セン,セン,1/2,C3,1",
+            "九,名詞,数,*,*,*,*,九,キュウ,キュー,1/2,C3",
+            "百,名詞,数,*,*,*,*,百,ヒャク,ヒャク,2/2,C3",
+            "年,名詞,接尾,助数詞,*,*,*,年,ネン,ネン,1/2,C3",
+        ]
+    )
+    assert sen_features[1]["string"] == "千"
+    assert sen_features[1]["chain_flag"] == 1
+
+
+def test_nanibun_and_place_name_fun_readings_are_preserved() -> None:
+    """
+    別語義の「何分 (ナニブン)」や地名の「三分 (ミブン)」「四分 (シブ)」は、
+    後続に「丈」や数詞があっても「ナンブ」「サンブ」「ヨンブン」へ書き換わらないことを確認する。
+    """
+
+    jtalk = pyopenjtalk.OpenJTalk(dn_mecab=pyopenjtalk.OPEN_JTALK_DICT_DIR)
+    nanibun = jtalk.run_njd_from_mecab(
+        [
+            "何分,名詞,一般,*,*,*,*,何分,ナニブン,ナニブン,0/4,C2",
+            "丈,名詞,一般,*,*,*,*,丈,タケ,タケ,2/2,C3",
+        ]
+    )
+    assert nanibun[0]["read"] == "ナニブン"
+
+    place_take = jtalk.run_njd_from_mecab(
+        [
+            "三分,名詞,固有名詞,地域,一般,*,*,三分,ミブン,ミブン,1/3,C1",
+            "丈,名詞,一般,*,*,*,*,丈,タケ,タケ,2/2,C3",
+        ]
+    )
+    assert place_take[0]["read"] == "ミブン"
+
+    place_fraction = jtalk.run_njd_from_mecab(
+        [
+            "四分,名詞,固有名詞,地域,一般,*,*,四分,シブ,シブ,0/2,C3",
+            "三,名詞,数,*,*,*,*,三,サン,サン,0/2,C3",
+        ]
+    )
+    assert place_fraction[0]["read"] == "シブ"
+
+
+@pytest.mark.parametrize(
+    "text,expected_reading",
+    [
+        ("それでも何くそと食らいついた", "ソレデモナニクソトクライツイタ"),
+        ("これは何料理ですか", "コレワナニリョーリデスカ"),
+        ("これは何味ですか", "コレワナニアジデスカ"),
+        ("あれは何肉ですか", "アレワナニニクデスカ"),
+        ("これは何世帯ですか", "コレワナンセタイデスカ"),
+        ("あと何チーム残っていますか", "アトナンチームノコッテイマスカ"),
+    ],
+)
+def test_nani_in_sentence_distinguishes_counters_from_ordinary_nouns(
+    text: str, expected_reading: str
+) -> None:
+    """
+    文中に現れる「何」でも、助数詞でない一般名詞の前では「ナニ」を保ち、
+    一般名詞として解析される助数詞の前では「ナン」と読まれることを確認する。
+    """
+
+    assert _g2p(text, kana=True) == expected_reading
+
+
+@pytest.mark.parametrize(
+    "text,expected_reading",
+    [
+        ("あと何分丈を詰めるのにかかりますか", "アトナンプンタケヲツメルノニカカリマスカ"),
+        ("あと3分丈さんを待ちます", "アトサンプンタケサンヲマチマス"),
+        ("三分丈さんを待ちます", "サンプンタケサンヲマチマス"),
+        ("もう3分丈を詰める", "モーサンプンタケヲツメル"),
+        ("残り3分丈を詰める", "ノコリサンプンタケヲツメル"),
+        ("あと7分丈のズボンも買った", "アトシチブタケノズボンモカッタ"),
+    ],
+)
+def test_time_and_person_name_before_take_keeps_fun_reading(
+    text: str, expected_reading: str
+) -> None:
+    """
+    時間量や人名の「丈」が直後に続く文脈では「分」を「ブ」へ変えず「フン・プン」を保ち、
+    列挙された衣服の長さの表現 (「あと7分丈のズボン」) は「ブ」と読むことを確認する。
+    """
+
+    assert _g2p(text, kana=True) == expected_reading
+
+
+def test_user_dictionary_ldk_and_counter_readings_are_preserved(tmp_path: Path) -> None:
+    """
+    読み保護付きユーザー辞書で別の読みや核を登録した「LDK」「石」「里」が、
+    数詞の直後に現れても内蔵辞書向けの助数詞補正で上書きされないことを確認する。
+    """
+
+    csv_path = tmp_path / "user.csv"
+    dic_path = tmp_path / "user.dic"
+    csv_path.write_text(
+        "\n".join(
+            [
+                "ＬＤＫ,1345,1345,-10000,名詞,一般,*,*,*,*,ＬＤＫ,リビングダイニングキッチン,リビングダイニングキッチン,0/13,*",
+                "石,1345,1345,-10000,名詞,一般,*,*,*,*,石,ストーン,ストーン,2/4,*",
+                "里,1345,1345,-10000,名詞,一般,*,*,*,*,里,ビレッジ,ビレッジ,1/4,*",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    pyopenjtalk.mecab_dict_index(str(csv_path), str(dic_path))
+    pyopenjtalk.update_global_jtalk_with_user_dict(
+        [UserDictionaryEntry(dic_path=str(dic_path), is_reading_protected=True)]
+    )
+    try:
+        ldk_features = pyopenjtalk.run_frontend("10LDK")
+        ldk_node = next(f for f in ldk_features if f["string"] == "ＬＤＫ")
+        assert ldk_node["read"] == "リビングダイニングキッチン"
+        assert ldk_node["acc"] == 0
+        assert ldk_node["mora_size"] == 13
+
+        koku_features = pyopenjtalk.run_frontend("3石")
+        koku_node = next(f for f in koku_features if f["string"] == "石")
+        assert koku_node["read"] == "ストーン"
+
+        ri_features = pyopenjtalk.run_frontend("3里")
+        ri_node = next(f for f in ri_features if f["string"] == "里")
+        assert ri_node["read"] == "ビレッジ"
+    finally:
+        pyopenjtalk.unset_user_dict()
