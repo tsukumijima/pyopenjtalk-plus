@@ -13,7 +13,7 @@ from pydantic import BaseModel, PrivateAttr, computed_field, model_validator
 
 
 # モデル、トークナイザー、メタデータの組み合わせを同一スナップショットへ固定する
-_MODEL_REPOSITORY = "tsukumijima/tsqyomi-models"
+_MODEL_REPOSITORY = "Aivis-Project/tsqyomi-models"
 _MODEL_REVISION = "917a89d2c93420d1c43213c1e0232b25f7a6aa5f"
 _MODEL_FILES = {
     "model": "v6/model.onnx",
