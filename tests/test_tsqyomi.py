@@ -439,9 +439,189 @@ def test_arm64_cpu_optimizer_workaround_accepts_provider_options(
             tmp_path / "metadata.json",
             providers,
             True,
+            cpu_num_threads=None,
+            enable_cpu_mem_arena=None,
+            onnx_session_options=None,
         )
     assert captured["providers"] == providers
     assert captured["disabled_optimizers"] == expected
+
+
+def _capture_session_options(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    **session_knobs: Any,
+) -> Any:
+    """
+    `load_model()` がローカルのモデルからセッションを作るときに渡した `sess_options` を返す。
+    メタデータ・トークナイザー・セッションの作成を差し替え、推論の手前で止める。
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): テスト終了時に差し替えを元に戻すための fixture
+        tmp_path (Path): 空のモデルファイルを置く一時ディレクトリ
+        **session_knobs (Any): `load_model()` へ渡す `SessionOptions` の調整の引数
+
+    Returns:
+        Any: `onnxruntime.InferenceSession` に渡された `sess_options`
+    """
+
+    onnxruntime = pytest.importorskip("onnxruntime")
+    tokenizers = pytest.importorskip("tokenizers")
+    for asset_name in ("model.onnx", "tokenizer.json", "metadata.json"):
+        (tmp_path / asset_name).write_bytes(b"test")
+    monkeypatch.setattr(tsqyomi_model, "_loaded_model", None)
+    monkeypatch.setattr(tsqyomi_model, "_is_model_loading", False)
+
+    def load_metadata(_path: Path) -> None:
+        """セッション作成までの確認に不要なメタデータを省く。"""
+
+        return None
+
+    monkeypatch.setattr(tsqyomi_model.TsqyomiMetadata, "load", load_metadata)
+    tokenizer = SimpleNamespace(no_truncation=lambda: None, no_padding=lambda: None)
+
+    def load_tokenizer(_path: str) -> SimpleNamespace:
+        """セッション作成に先立つトークナイザの初期化を代用する。"""
+
+        return tokenizer
+
+    monkeypatch.setattr(tokenizers, "Tokenizer", SimpleNamespace(from_file=load_tokenizer))
+    captured: dict[str, Any] = {}
+
+    def capture_session_arguments(_path: str, **kwargs: Any) -> None:
+        """セッション作成の引数を記録し、実機を使う推論の手前で止める。"""
+
+        captured.update(kwargs)
+        raise RuntimeError("session arguments captured")
+
+    monkeypatch.setattr(onnxruntime, "InferenceSession", capture_session_arguments)
+    with pytest.raises(RuntimeError, match="session arguments captured"):
+        tsqyomi.load_model(
+            ["CPUExecutionProvider"],
+            model_dir=tmp_path,
+            **session_knobs,
+        )
+    assert tsqyomi.is_model_loaded() is False
+    return captured["sess_options"]
+
+
+def test_load_model_applies_session_option_knobs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """
+    `cpu_num_threads` と `enable_cpu_mem_arena` を指定すると、セッションの作成に渡す SessionOptions の該当項目へ反映することを確認する。
+    どちらも省略したときは、ONNX Runtime の既定の SessionOptions をそのまま渡す。
+    """
+
+    onnxruntime = pytest.importorskip("onnxruntime")
+    default_options = onnxruntime.SessionOptions()
+
+    sess_options = _capture_session_options(monkeypatch, tmp_path)
+    assert isinstance(sess_options, onnxruntime.SessionOptions)
+    assert sess_options.intra_op_num_threads == default_options.intra_op_num_threads
+    assert sess_options.enable_cpu_mem_arena == default_options.enable_cpu_mem_arena
+
+    sess_options = _capture_session_options(
+        monkeypatch,
+        tmp_path,
+        cpu_num_threads=2,
+        enable_cpu_mem_arena=False,
+    )
+    assert sess_options.intra_op_num_threads == 2
+    assert sess_options.enable_cpu_mem_arena is False
+
+
+def test_load_model_uses_given_session_options(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """
+    `onnx_session_options` に渡した SessionOptions をそのままセッションの作成に使い、指定した調整の引数だけを上書きすることを確認する。
+    """
+
+    onnxruntime = pytest.importorskip("onnxruntime")
+    given_options = onnxruntime.SessionOptions()
+    given_options.inter_op_num_threads = 3
+    given_options.enable_cpu_mem_arena = False
+
+    sess_options = _capture_session_options(
+        monkeypatch,
+        tmp_path,
+        cpu_num_threads=1,
+        onnx_session_options=given_options,
+    )
+    assert sess_options is given_options
+    assert sess_options.intra_op_num_threads == 1
+    assert sess_options.inter_op_num_threads == 3
+    # 指定しなかった enable_cpu_mem_arena は、渡した SessionOptions の値のまま残る
+    assert sess_options.enable_cpu_mem_arena is False
+
+
+@pytest.mark.parametrize("cpu_num_threads", [0, -1])
+def test_load_model_rejects_non_positive_cpu_num_threads(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cpu_num_threads: int,
+) -> None:
+    """1 未満の `cpu_num_threads` は、モデルを読み込む前に ValueError で拒否することを確認する。"""
+
+    def fail_load_model_from_paths(*_args: Any, **_kwargs: Any) -> tsqyomi.TsqyomiModel:
+        """読み込みまで進んだことを検出する。"""
+
+        raise AssertionError("load_model() must reject cpu_num_threads before loading")
+
+    monkeypatch.setattr(tsqyomi_model, "_loaded_model", None)
+    monkeypatch.setattr(tsqyomi_model, "_is_model_loading", False)
+    monkeypatch.setattr(tsqyomi_model, "_load_model_from_paths", fail_load_model_from_paths)
+    with pytest.raises(ValueError, match="cpu_num_threads"):
+        tsqyomi.load_model(model_dir=tmp_path, cpu_num_threads=cpu_num_threads)
+    assert tsqyomi.is_model_loaded() is False
+
+
+def test_load_model_rejects_empty_onnx_providers(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """
+    空の `onnx_providers` は、自動選択を意味する None と区別して、モデルを読み込む前に ValueError で拒否することを確認する。
+    """
+
+    def fail_load_model_from_paths(*_args: Any, **_kwargs: Any) -> tsqyomi.TsqyomiModel:
+        """読み込みまで進んだことを検出する。"""
+
+        raise AssertionError("load_model() must reject empty onnx_providers before loading")
+
+    monkeypatch.setattr(tsqyomi_model, "_loaded_model", None)
+    monkeypatch.setattr(tsqyomi_model, "_is_model_loading", False)
+    monkeypatch.setattr(tsqyomi_model, "_load_model_from_paths", fail_load_model_from_paths)
+    with pytest.raises(ValueError, match="onnx_providers must not be empty"):
+        tsqyomi.load_model([], model_dir=tmp_path)
+    assert tsqyomi.is_model_loaded() is False
+
+
+@pytest.mark.parametrize("cpu_num_threads", [0, -1])
+def test_load_model_ignores_cpu_num_threads_when_already_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cpu_num_threads: int,
+) -> None:
+    """
+    モデルをロード済みの状態で 1 未満の `cpu_num_threads` を渡しても、ValueError にせず既存モデルを共有することを確認する。
+    `load_model()` は、ロード済みのときは引数をすべて無視して既存モデルを共有する仕様なので、使わない引数の検査で呼び出し元を失敗させない。
+    """
+
+    def fail_load_model_from_paths(*_args: Any, **_kwargs: Any) -> tsqyomi.TsqyomiModel:
+        """ロード済みなのに読み込みまで進んだことを検出する。"""
+
+        raise AssertionError("load_model() must share the loaded model")
+
+    loaded_model = cast(tsqyomi.TsqyomiModel, object())
+    monkeypatch.setattr(tsqyomi_model, "_loaded_model", loaded_model)
+    monkeypatch.setattr(tsqyomi_model, "_is_model_loading", False)
+    monkeypatch.setattr(tsqyomi_model, "_load_model_from_paths", fail_load_model_from_paths)
+    tsqyomi.load_model(model_dir=tmp_path, cpu_num_threads=cpu_num_threads)
+    assert tsqyomi.get_loaded_model() is loaded_model
 
 
 def test_explicitly_disabled_tsqyomi_preserves_all_high_level_api_results() -> None:
@@ -1208,3 +1388,58 @@ def test_tsqyomi_resolves_toki_from_fixed_morphology(
     features, _morphs = tsqyomi_inference.select_mecab_features_with_tsqyomi(text, jtalk=jtalk)
 
     assert any(feature.split(",")[9] == "トキ" for feature in features if feature.startswith("時,"))
+
+
+def test_load_model_clears_loading_flag_when_publish_lock_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """
+    モデルの初期化後に公開用ロックを取得する箇所で割り込みが発生しても、
+    `_is_model_loading` が解除されて後続のロードがデッドロックしないことを確認する。
+    """
+
+    for name in ("model.onnx", "tokenizer.json", "metadata.json"):
+        (tmp_path / name).write_text("dummy", encoding="utf-8")
+
+    fake_model = SimpleNamespace(name="fake")
+
+    def _fake_load_model(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        # テスト用のダミーモデルを返す
+        return fake_model
+
+    monkeypatch.setattr(tsqyomi_model, "_loaded_model", None)
+    monkeypatch.setattr(tsqyomi_model, "_is_model_loading", False)
+    monkeypatch.setattr(tsqyomi_model, "_load_model_from_paths", _fake_load_model)
+
+    original_condition = tsqyomi_model._lifecycle_condition  # pyright: ignore[reportPrivateUsage]
+    enter_count = 0
+
+    class _InterruptOnPublishCondition:
+        def __enter__(self) -> None:
+            nonlocal enter_count
+            enter_count += 1
+            if enter_count == 2:
+                raise KeyboardInterrupt("simulated interrupt before tsqyomi publish lock")
+            original_condition.acquire()
+
+        def __exit__(self, *args: object) -> None:
+            original_condition.release()
+
+        def wait(self, timeout: float | None = None) -> bool:
+            return original_condition.wait(timeout)
+
+        def notify_all(self) -> None:
+            original_condition.notify_all()
+
+    monkeypatch.setattr(tsqyomi_model, "_lifecycle_condition", _InterruptOnPublishCondition())
+    with pytest.raises(KeyboardInterrupt, match="simulated interrupt before tsqyomi publish lock"):
+        tsqyomi_model.load_model(model_dir=tmp_path)
+
+    assert tsqyomi_model._is_model_loading is False  # pyright: ignore[reportPrivateUsage]
+    assert tsqyomi_model.is_model_loaded() is False
+
+    monkeypatch.setattr(tsqyomi_model, "_lifecycle_condition", original_condition)
+    tsqyomi_model.load_model(model_dir=tmp_path)
+    assert tsqyomi_model.is_model_loaded() is True
+    tsqyomi_model.unload_model()

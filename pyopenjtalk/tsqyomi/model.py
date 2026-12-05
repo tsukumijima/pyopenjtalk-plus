@@ -11,6 +11,8 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, PrivateAttr, computed_field, model_validator
 
+from ..types import ONNXProvider
+
 
 # モデル、トークナイザー、メタデータの組み合わせを同一スナップショットへ固定する
 _MODEL_REPOSITORY = "Aivis-Project/tsqyomi-models"
@@ -20,8 +22,6 @@ _MODEL_FILES = {
     "tokenizer": "v6/tokenizer.json",
     "metadata": "v6/metadata.json",
 }
-
-ONNXProvider = str | tuple[str, dict[str, Any]]
 
 
 class TargetWindowOverflowError(ValueError):
@@ -532,6 +532,10 @@ def _load_model_from_paths(
     metadata_path: Path,
     onnx_providers: Sequence[ONNXProvider] | None,
     allow_provider_fallback: bool,
+    *,
+    cpu_num_threads: int | None,
+    enable_cpu_mem_arena: bool | None,
+    onnx_session_options: Any | None,
 ) -> TsqyomiModel:
     """
     ダウンロード済みのモデルファイルからモデルをロードする。
@@ -543,6 +547,9 @@ def _load_model_from_paths(
         onnx_providers (Sequence[ONNXProvider] | None): ONNX Runtime の実行プロバイダ順
         allow_provider_fallback (bool): 最優先プロバイダが初期化に失敗したときに
             後続プロバイダでの継続を許可するか (デフォルト: True)
+        cpu_num_threads (int | None): ONNX Runtime の演算子内並列スレッド数 (`intra_op_num_threads`)。None なら変更しない
+        enable_cpu_mem_arena (bool | None): CPU のメモリアリーナを使うか。None なら変更しない
+        onnx_session_options (Any | None): セッションの作成に使う `onnxruntime.SessionOptions`。None なら既定の設定で新しく作る
 
     Returns:
         TsqyomiModel: 構築したモデル
@@ -596,9 +603,23 @@ def _load_model_from_paths(
     ):
         disabled_optimizers.append("GeluFusionL2")
 
+    # 推論セッションの設定は、渡された SessionOptions か ONNX Runtime の既定の設定から始める
+    ## 渡された SessionOptions には、明示された設定項目だけを上書きする
+    sess_options = (
+        onnx_session_options if onnx_session_options is not None else onnxruntime.SessionOptions()
+    )
+    # 1台のマシンで複数のプロセスを動かす場合などに備え、指定された場合だけ CPU のスレッド数を制限する
+    if cpu_num_threads is not None:
+        sess_options.intra_op_num_threads = cpu_num_threads
+    # 指定された場合だけメモリアリーナの使用を切り替える
+    ## CPU 推論では入力長によってアリーナが確保したメモリが漸増することがあり、False にするとわずかな速度低下と引き換えにそれを抑えられる
+    if enable_cpu_mem_arena is not None:
+        sess_options.enable_cpu_mem_arena = enable_cpu_mem_arena
+
     # ONNX Runtime 推論セッションを初期化
     session = onnxruntime.InferenceSession(
         str(model_path),
+        sess_options=sess_options,
         providers=resolved_providers,
         disabled_optimizers=disabled_optimizers,
     )
@@ -620,24 +641,36 @@ def load_model(
     *,
     model_dir: str | Path | None = None,
     allow_provider_fallback: bool = True,
+    cpu_num_threads: int | None = None,
+    enable_cpu_mem_arena: bool | None = None,
+    onnx_session_options: Any | None = None,
 ) -> None:
     """
     tsqyomi モデルを取得するか、ローカルディレクトリを参照し、プロセス全体へロードする。
 
     Args:
         onnx_providers (Sequence[ONNXProvider] | None): ONNX Runtime の Execution Provider 順。
-            None のときは CUDA が利用可能なら CUDA、続けて CPU を選ぶ
+            None のときは CUDA が利用可能なら CUDA、続けて CPU を選ぶ。
+            空の列は、この呼び出しが実際にモデルをロードする場合に指定の誤りとして ValueError になる (ロード済みのモデルを共有する場合は引数ごと無視する)
         cache_dir (str | Path | None): Hugging Face Hub のキャッシュディレクトリ
         model_dir (str | Path | None): デバッグと固定評価に使うローカルモデルディレクトリ
         allow_provider_fallback (bool): 最優先の Execution Provider がランタイム不備で
             初期化に失敗したとき、後続プロバイダでの継続を許可するか (デフォルト: True)
             CUDAExecutionProvider に厳密に固定したい際は False を指定する
+        cpu_num_threads (int | None): ONNX Runtime の演算子内並列スレッド数 (`intra_op_num_threads`)。
+            1台のマシンで複数のプロセスを動かすときなどに CPU の使用量を抑えたい場合に指定する。None なら ONNX Runtime の既定に従う
+        enable_cpu_mem_arena (bool | None): CPU のメモリアリーナを使うか。
+            CPU 推論で多数の入力を処理したときのメモリ使用量の漸増を抑えたい場合は False を指定する。None なら ONNX Runtime の既定に従う
+        onnx_session_options (Any | None): セッションの作成に使う `onnxruntime.SessionOptions`。
+            None なら既定の設定で新しく作る。`cpu_num_threads` と `enable_cpu_mem_arena` を指定した場合は、渡したオブジェクトの `intra_op_num_threads` と `enable_cpu_mem_arena` を上書きする
 
     NOTE:
         モデルが既にロード済み、または別スレッドがロード中の場合、
-        本呼び出しの `onnx_providers` と `model_dir` は無視され、既存モデルを共有する
+        本呼び出しの `onnx_providers`・`model_dir`・`cpu_num_threads`・`enable_cpu_mem_arena`・`onnx_session_options` は無視され、既存モデルを共有する
+        引数の検査も行わないので、既存モデルを共有する呼び出しでは誤った引数でも ValueError にならない
 
     Raises:
+        ValueError: この呼び出しが実際にモデルをロードする場合に、`cpu_num_threads` が 1 未満か、`onnx_providers` が空の列のとき
         ImportError: tsqyomi / ONNX Runtime / huggingface_hub の追加依存が導入されていない場合
         RuntimeError: 指定した Execution Provider が利用できない場合、
             または最優先プロバイダがセッションで有効化されず、`allow_provider_fallback` が False の場合
@@ -650,10 +683,20 @@ def load_model(
         # 先行するロードがあれば完了を待ち、同じモデルのダウンロードと初期化を重複させない
         while _is_model_loading is True:
             _lifecycle_condition.wait()
+        # ロード済みなら引数を使わずに既存モデルを共有するので、引数の検査もしない
         if _loaded_model is not None:
             return
+        # 誤ったスレッド数は、モデルの取得より前に呼び出し元へ返す
+        if cpu_num_threads is not None and cpu_num_threads < 1:
+            raise ValueError(f"cpu_num_threads must be 1 or greater: {cpu_num_threads}")
+        # 空の実行プロバイダ列は、自動選択を意味する None と区別して指定の誤りとし、モデルの取得より前に呼び出し元へ返す
+        if onnx_providers is not None and len(onnx_providers) == 0:
+            raise ValueError(
+                "onnx_providers must not be empty; pass None to select providers automatically"
+            )
         _is_model_loading = True
 
+    is_published = False
     try:
         # ローカル配置のモデルも Hub 配布のモデルも同じ ONNX 検証を行う
         if model_dir is not None:
@@ -672,6 +715,9 @@ def load_model(
                 metadata_path,
                 onnx_providers,
                 allow_provider_fallback,
+                cpu_num_threads=cpu_num_threads,
+                enable_cpu_mem_arena=enable_cpu_mem_arena,
+                onnx_session_options=onnx_session_options,
             )
         else:
             # オプションの依存関係である huggingface_hub を遅延インポート
@@ -702,19 +748,23 @@ def load_model(
                 downloaded_assets["metadata"],
                 onnx_providers,
                 allow_provider_fallback,
+                cpu_num_threads=cpu_num_threads,
+                enable_cpu_mem_arena=enable_cpu_mem_arena,
+                onnx_session_options=onnx_session_options,
             )
-    except BaseException:
-        # 失敗時も待機中のロード呼び出しを解放し、次の呼び出しが再試行できる状態へ戻す
+        # 高価な初期化を終えたモデルだけを短いロック区間で公開する
         with _lifecycle_condition:
+            _loaded_model = loaded_model
             _is_model_loading = False
+            is_published = True
             _lifecycle_condition.notify_all()
+    except BaseException:
+        # 公開前の失敗やロック取得中の中断でも待機中のロード呼び出しを解放し、次の呼び出しが再試行できる状態へ戻す
+        if is_published is False:
+            with _lifecycle_condition:
+                _is_model_loading = False
+                _lifecycle_condition.notify_all()
         raise
-
-    # 高価な初期化を終えたモデルだけを短いロック区間で公開する
-    with _lifecycle_condition:
-        _loaded_model = loaded_model
-        _is_model_loading = False
-        _lifecycle_condition.notify_all()
 
 
 def unload_model() -> None:

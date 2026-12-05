@@ -1,8 +1,11 @@
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 from typing_extensions import TypedDict
 
 
+# ONNX Runtime の実行プロバイダの指定 (プロバイダ名か、プロバイダ名とオプションの辞書の組)
+## モデルの読み込み関数が共有し、追加依存なしに実行時の型ヒントの解決 (typing.get_type_hints()) から参照できるようにここへ置く
+ONNXProvider: TypeAlias = str | tuple[str, dict[str, Any]]
 # Unicode 正規化方式
 NormalizeMode: TypeAlias = Literal["None", "NFC", "NFKC"]
 # 「言う」や「という」などの定型表現に含まれる「イウ」を、どう発音するかの方式
