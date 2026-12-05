@@ -32,7 +32,9 @@ jobs:
             python-version: '3.13'
           - os: ubuntu-latest
             python-version: '3.14'
-            allow-failure: true  # SudachiPy が Python 3.14 未対応 (PyO3 のバージョン制約)
+          - os: ubuntu-latest
+            python-version: '3.15'
+            allow-failure: true  # onnxruntime が Python 3.15 のビルド済み wheel を未配布
           - os: macos-latest
             python-version: '3.10'
           - os: macos-latest
@@ -43,7 +45,9 @@ jobs:
             python-version: '3.13'
           - os: macos-latest
             python-version: '3.14'
-            allow-failure: true  # SudachiPy が Python 3.14 未対応 (PyO3 のバージョン制約)
+          - os: macos-latest
+            python-version: '3.15'
+            allow-failure: true  # onnxruntime が Python 3.15 のビルド済み wheel を未配布
           - os: windows-latest
             python-version: '3.10'
           - os: windows-latest
@@ -54,7 +58,9 @@ jobs:
             python-version: '3.13'
           - os: windows-latest
             python-version: '3.14'
-            allow-failure: true  # SudachiPy が Python 3.14 未対応 (PyO3 のバージョン制約)
+          - os: windows-latest
+            python-version: '3.15'
+            allow-failure: true  # onnxruntime が Python 3.15 のビルド済み wheel を未配布
 
     steps:
     - uses: actions/checkout@v7
