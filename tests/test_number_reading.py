@@ -304,20 +304,35 @@ def test_number_pair_without_postal_context_keeps_pause() -> None:
         ),
         (
             "〒100-0001",
-            "イチマルマルノゼロゼロゼロイチ",
-            "i[chima]ru#ma[runo#ze[roze]ro#ze[roi]chi$",
+            "イチゼロゼロノゼロゼロゼロイチ",
+            "i[chize]ro#ze]rono#ze[roze]ro#ze[roi]chi$",
         ),
         (
             "〒104・8011",
-            "イチマルヨンノハチマルイチイチ",
-            "i[chima]ru#yo]Nno#ha[chima]ru#i[chii]chi$",
+            "イチマルヨンノハチゼロイチイチ",
+            "i[chima]ru#yo]Nno#ha[chize]ro#i[chii]chi$",
+        ),
+        (
+            "〒460-0008",
+            "ヨンロクゼロノゼロゼロゼロハチ",
+            "yo[Nro]ku#ze]rono#ze[roze]ro#ze[roha]chi$",
+        ),
+        (
+            "〒305-0031",
+            "サンマルゴーノゼロゼロサンイチ",
+            "sa[Nma]ru#go]ono#ze[roze]ro#sa[Ni]chi$",
+        ),
+        (
+            "〒060-0005",
+            "ゼロロクゼロノゼロゼロゼロゴー",
+            "ze[roro]ku#ze]rono#ze[roze]ro#ze[rogo]o$",
         ),
     ],
 )
 def test_postal_number_reads_hyphen_as_no(text: str, reading: str, prosody: str) -> None:
-    # 「〒102-8661」は郵便番号の読み方で、区切りを「ノ」、0 以外の数字の後に続く 0 を「マル」と読む
-    # 組の頭の 0 (「0001」) は「ゼロ」のまま読み、アクセントは電話番号と同じく2桁ずつの句にする
-    # 組の最後に1桁だけ残る数字は、電話番号と同じく単独の数字のアクセント (「ニ＼ー」「サン」「マル」) に「ノ」を付ける
+    # 「〒102-8661」は郵便番号の読み方で、区切りを「ノ」と読む
+    # 0 は3桁の組の中間で前後が 0 以外のときだけ「マル」とし、末尾の 0 (「460」「100」) や4桁の組の 0 (「0001」「8011」) は「ゼロ」のまま読む
+    # 組の最後に1桁だけ残る数字は、後ろに組が続くため2モーラを保ち、単独の数字のアクセント (「ニ＼ー」「サン」「ゼ＼ロ」) に「ノ」を付ける
     assert _g2p(text, kana=True).endswith(reading)
     assert "pau" not in _g2p(text).split()
     assert _prosody(text).endswith(prosody)
@@ -330,13 +345,15 @@ def test_postal_number_without_separator() -> None:
 
 def test_postal_number_without_separator_reads_zero_as_maru() -> None:
     """
-    区切りのない「郵便番号1000001」も、区切りのある「〒100-0001」と同じく、組ごとに 0 以外の数字の後に続く 0 を「マル」と読むことを確認する。
-    電話番号の3桁の組では 0 が続く「100」を「イチゼロゼロ」と読むので、郵便番号の読み方を当てないと「イチマルマル」にならない。
-    4桁の組の頭の 0 (「0001」) は「ゼロ」のまま読む。
+    区切りのない7桁の郵便番号も3-4の組として扱い、3桁の組の中間で前後が 0 以外の 0 だけを「マル」と読むことを確認する。
+    末尾や連続の 0 (「100」「460」) と4桁の組の 0 (「0001」「0072」) は「ゼロ」のまま読む。
     """
 
-    assert _g2p("郵便番号1000001", kana=True).endswith("イチマルマルゼロゼロゼロイチ")
+    assert _g2p("郵便番号1000001", kana=True).endswith("イチゼロゼロゼロゼロゼロイチ")
     assert _g2p("郵便番号1020072", kana=True).endswith("イチマルニーゼロゼロナナニー")
+    assert _g2p("郵便番号4600008", kana=True).endswith("ヨンロクゼロゼロゼロゼロハチ")
+    assert _g2p("郵便番号3050031", kana=True).endswith("サンマルゴーゼロゼロサンイチ")
+    assert _g2p("郵便番号0600005", kana=True).endswith("ゼロロクゼロゼロゼロゼロゴー")
 
 
 @pytest.mark.parametrize("counter,reading", [("円", "エン"), ("個", "コ")])
@@ -377,7 +394,7 @@ def test_room_and_road_numbers(text: str, reading: str, prosody: str) -> None:
 
 
 def test_explicit_digits_keep_two_zeroes_and_counter_reading() -> None:
-    assert pyopenjtalk.g2p("一〇〇一号室", kana=True) == "イチマルマルイチゴーシツ"
+    assert pyopenjtalk.g2p("一〇〇一号室", kana=True) == "イチゼロゼロイチゴーシツ"
     assert pyopenjtalk.g2p("16号車", kana=True) == "ジューロクゴーシャ"
     assert pyopenjtalk.g2p("109番地", kana=True) == "ヒャクキューバンチ"
     assert pyopenjtalk.g2p("一九九五年", kana=True) == "センキューヒャクキュージューゴネン"
@@ -1104,14 +1121,14 @@ def test_kei_after_one_and_eight_is_geminated(text: str, reading: str) -> None:
         ("一一〇番に通報した", "ヒャクトーバンニツーホーシタ"),
         ("110番に通報した", "ヒャクトーバンニツーホーシタ"),
         ("一一九番に電話した", "ヒャクジューキューバンニデンワシタ"),
-        ("一一〇号室", "イチイチマルゴーシツ"),
+        ("一一〇号室", "イチイチゼロゴーシツ"),
     ],
 )
 def test_written_police_emergency_number_uses_hyakutoban(text: str, reading: str) -> None:
     """
     警察への通報番号を漢数字で書いた「一一〇番」が、算用数字の「110番」と同じく「ヒャクトーバン」と読まれることを確認する。
     漢数字の表記の行が辞書になく、数詞の処理で「百」「十」に展開されて「ヒャクジューバン」と読まれていた。
-    消防の「一一九番」は国語辞典の見出しどおり位取りの「ヒャクジューキューバン」、部屋番号の「一一〇号室」は桁読みのまま変わらないことも確かめる。
+    消防の「一一九番」は国語辞典の見出しどおり位取りの「ヒャクジューキューバン」、部屋番号の「一一〇号室」は3桁末尾の 0 を「ゼロ」とした桁読みになることも確認する。
     """
 
     assert _g2p(text, kana=True) == reading
@@ -1516,8 +1533,8 @@ def test_phone_spaces_preserve_digits_without_pause() -> None:
 
 
 def test_postal_spaces_preserve_digits_without_pause() -> None:
-    # 郵便番号では、0 以外の数字の後に続く 0 を「マル」と読む
-    assert _g2p("〒460 8511", kana=True) == "〒ヨンロクマルハチゴーイチイチ"
+    # 郵便番号でも 0 の「マル」読みは3桁の中間のみなので、末尾 0 の「460」は「ヨンロクゼロ」と読む
+    assert _g2p("〒460 8511", kana=True) == "〒ヨンロクゼロハチゴーイチイチ"
     assert "pau" not in _g2p("〒460 8511").split()
 
 
@@ -1954,7 +1971,7 @@ def test_customary_date_names_take_precedence_over_middle_dot_rule(text: str, re
         ("5月1．2日", "ゴガツイッテンフツカ", 0),
         ("2026/10/10", "ニセンニジューロク／ジュー／ジュー", 2),
         ("電話番号03・3355・1881", "デンワバンゴーゼロサン・サンサンゴーゴー・イチハチハチイチ", 2),
-        ("〒104・8011", "〒イチマルヨンノハチマルイチイチ", 0),
+        ("〒104・8011", "〒イチマルヨンノハチゼロイチイチ", 0),
         ("東京・大阪", "トーキョー・オーサカ", 1),
         ("A・B", "Ａ・Ｂ", 1),
         ("第1・第2", "ダイイチ・ダイニ", 1),
@@ -2502,3 +2519,157 @@ def test_phone_contact_keeps_destination_reading(tail: str) -> None:
     assert _g2p(text, kana=True).startswith("イチイチキューニデンワ")
     assert "i[chii]chI#kyu]u" in "".join(pyopenjtalk.g2p_prosody(text))
     assert "pau" not in _g2p(text).split()
+
+
+@pytest.mark.parametrize(
+    "text,reading,prosody",
+    [
+        # 後ろに番号の組が続かない3桁の末尾の 2・5 は伸ばさず1モーラにし、直前の2桁句へ結合する
+        ("三〇二", "サンマルニ", "^sa[Nma]runi$"),
+        ("二一五", "ニーイチゴ", "^ni[ii]chigo$"),
+        ("一五二", "イチゴーニ", "^i[chigo]oni$"),
+        ("二五一", "ニーゴーイチ", "^ni[igo]o#i[chi$"),
+        ("四六〇", "ヨンロクゼロ", "^yo[Nro]ku#ze]ro$"),
+        ("0120-123-405", "ゼロイチニーゼロ−イチニーサン−ヨンマルゴ", "yo[Nma]rugo$"),
+        ("0120-123-452", "ゼロイチニーゼロ−イチニーサン−ヨンゴーニ", "yo[Ngo]oni$"),
+        # 後ろに番号の組が続く3桁や、4桁など偶数桁の末尾はリズムを保つため 2・5 を2モーラへ伸ばす
+        ("302-2233", "サンマルニー−ニーニーサンサン", "^sa[Nma]ru#ni]i_ni[ini]i#sa[Nsa]N$"),
+        ("〒302-2233", "〒サンマルニーノニーニーサンサン", "sa[Nma]ru#ni]ino#ni[ini]i#sa[Nsa]N$"),
+        (
+            "0120-302-123",
+            "ゼロイチニーゼロ−サンマルニー−イチニーサン",
+            "_sa[Nma]ru#ni]i_i[chini]i#sa[N$",
+        ),
+        ("03-1234-5675", "ゼロサン−イチニーサンヨン−ゴーロクナナゴー", "go[oro]ku#na[nago]o$"),
+        ("電話番号5675", "デンワバンゴーゴーロクナナゴー", "go[oro]ku#na[nago]o$"),
+    ],
+)
+def test_digit_reading_lengthening_and_three_digit_tail_rules(
+    text: str, reading: str, prosody: str
+) -> None:
+    """
+    桁読みの 2・5 の長音化と 0 の「マル」読みの統一規則を検証する。
+    0 は3桁の組の中間で前後が 0 以外のときだけ「マル」、2・5 は後続の組があるか偶数桁の末尾では2モーラに伸ばし、
+    後ろに組が続かない3桁の末尾では伸ばさず1モーラのまま直前の2桁句へ結合することを確認する。
+    """
+
+    assert _g2p(text, kana=True) == reading
+    assert _prosody(text).endswith(prosody)
+
+
+@pytest.mark.parametrize(
+    "text,prosody",
+    [
+        (
+            "郵便番号980-0014,宮城県仙台市青葉区本町1の2の3の三〇五",
+            "^yu[ubiNbaNgo]o#kyu[uha]chi#ze]rono#ze[roze]ro#i[chiyo]N_mi[yagi]keN#se[Nda]ishi#a[oba]kU#ho]Nchoo#i[chi]no#ni]no#sa[Nno#sa[Nma]rugo$",
+        ),
+        ("中央1の3", "^chu[uo]o#i[chi]no#sa[N$"),
+        ("中央1の3番地", "^chu[uo]o#i[chi]no#sa[Nba]Nchi$"),
+        ("中央1の3号室", "^chu[uo]o#i[chi]no#sa[Ngo]oshItsu$"),
+        ("駅前1の2の3", "^e[kima]e#i[chi]no#ni]no#sa[N$"),
+        ("東京都港区六本木1の2の3", "^to[okyo]oto#mi[nato]ku#ro[clpoNgi#i[chi]no#ni]no#sa[N$"),
+        # 番地や地域名でない一般的な「名詞+数」や助数詞が続く表現は引き続き結合を保つ
+        ("パート2", "^pa[ato]ni$"),
+        ("レベル5", "^re[beru]go$"),
+        ("パート2の3行目を読んでください。", "^pa[ato]nino#sa[Ngyoomeo#yo]Ndekudasai_$"),
+        ("章2の3ページ", "^sho]onino#sa[Npe]eji$"),
+        ("グループ2の3人目", "^gu[ruupu]nino#sa[NniNme$"),
+        ("パート2の3グループ", "^pa[ato]nino#sa[Nguru]upu$"),
+    ],
+)
+def test_address_place_name_separates_from_following_lot_number(text: str, prosody: str) -> None:
+    """
+    地域名の直後の数詞や「名詞+数+の+数」の番地表記で、地名と先頭の番地が1つのアクセント句へ結合しないことを確認する。
+    """
+
+    assert _prosody(text) == prosody
+
+
+@pytest.mark.parametrize(
+    ("prefecture", "postal_code", "address_body", "expected_postal_kana"),
+    [
+        ("北海道", "060-0005", "札幌市中央区北五条西1の2の3", "ゼロロクゼロノゼロゼロゼロゴー"),
+        ("青森県", "030-0801", "青森市新町2の3の4", "ゼロサンゼロノゼロハチゼロイチ"),
+        ("岩手県", "020-0021", "盛岡市中央通1の2の3", "ゼロニーゼロノゼロゼロニーイチ"),
+        (
+            "宮城県",
+            "980-0014",
+            "仙台市青葉区本町1の2の3の三〇五",
+            "キューハチゼロノゼロゼロイチヨン",
+        ),
+        ("秋田県", "010-0951", "秋田市山王1の2の3", "ゼロイチゼロノゼロキューゴーイチ"),
+        ("山形県", "990-0042", "山形市七日町1の2の3", "キューキューゼロノゼロゼロヨンニー"),
+        ("福島県", "960-8041", "福島市大町1の2の3", "キューロクゼロノハチゼロヨンイチ"),
+        ("茨城県", "305-0031", "つくば市吾妻1の2の3", "サンマルゴーノゼロゼロサンイチ"),
+        ("栃木県", "320-0801", "宇都宮市池上町1の2の3", "サンニーゼロノゼロハチゼロイチ"),
+        ("群馬県", "371-0022", "前橋市千代田町2の3の4", "サンナナイチノゼロゼロニーニー"),
+        ("埼玉県", "330-0063", "さいたま市浦和区高砂1の2の3", "サンサンゼロノゼロゼロロクサン"),
+        ("千葉県", "260-0013", "千葉市中央区中央1の2の3", "ニーロクゼロノゼロゼロイチサン"),
+        ("東京都", "102-0072", "千代田区飯田橋1の2の3の四〇七", "イチマルニーノゼロゼロナナニー"),
+        ("神奈川県", "231-0023", "横浜市中区山下町1の2の3", "ニーサンイチノゼロゼロニーサン"),
+        ("新潟県", "950-0088", "新潟市中央区万代1の2の3", "キューゴーゼロノゼロゼロハチハチ"),
+        ("富山県", "930-0004", "富山市桜橋通り1の2の3", "キューサンゼロノゼロゼロゼロヨン"),
+        ("石川県", "920-0962", "金沢市広坂1の2の3", "キューニーゼロノゼロキューロクニー"),
+        ("福井県", "910-0006", "福井市中央1の2の3", "キューイチゼロノゼロゼロゼロロク"),
+        ("山梨県", "400-0031", "甲府市丸の内1の2の3", "ヨンゼロゼロノゼロゼロサンイチ"),
+        ("長野県", "380-0835", "長野市新田町1の2の3", "サンハチゼロノゼロハチサンゴー"),
+        ("岐阜県", "501-0105", "岐阜市河渡1の2の3", "ゴーマルイチノゼロイチゼロゴー"),
+        ("静岡県", "420-0857", "静岡市葵区御幸町1の2の3", "ヨンニーゼロノゼロハチゴーナナ"),
+        ("愛知県", "460-0008", "名古屋市中区栄1の2の3の二〇五", "ヨンロクゼロノゼロゼロゼロハチ"),
+        ("三重県", "514-0009", "津市羽所町1の2の3", "ゴーイチヨンノゼロゼロゼロキュー"),
+        ("滋賀県", "520-0044", "大津市京町1の2の3", "ゴーニーゼロノゼロゼロヨンヨン"),
+        ("京都府", "604-8006", "京都市中京区河原町通1の2の3", "ロクマルヨンノハチゼロゼロロク"),
+        ("大阪府", "530-0001", "大阪市北区梅田1の2の3の五〇二", "ゴーサンゼロノゼロゼロゼロイチ"),
+        ("兵庫県", "650-0001", "神戸市中央区加納町1の2の3", "ロクゴーゼロノゼロゼロゼロイチ"),
+        ("奈良県", "630-8215", "奈良市東向中町1の2の3", "ロクサンゼロノハチニーイチゴー"),
+        ("和歌山県", "640-8156", "和歌山市七番丁1の2の3", "ロクヨンゼロノハチイチゴーロク"),
+        ("鳥取県", "680-0835", "鳥取市東品治町1の2の3", "ロクハチゼロノゼロハチサンゴー"),
+        ("島根県", "690-0887", "松江市殿町1の2の3", "ロクキューゼロノゼロハチハチナナ"),
+        ("岡山県", "701-0114", "倉敷市松島1の2の3", "ナナマルイチノゼロイチイチヨン"),
+        ("広島県", "730-0035", "広島市中区本通1の2の3", "ナナサンゼロノゼロゼロサンゴー"),
+        ("山口県", "753-0047", "山口市道場門前1の2の3", "ナナゴーサンノゼロゼロヨンナナ"),
+        ("徳島県", "770-0831", "徳島市寺島本町西1の2の3", "ナナナナゼロノゼロハチサンイチ"),
+        ("香川県", "760-0023", "高松市寿町1の2の3", "ナナロクゼロノゼロゼロニーサン"),
+        ("愛媛県", "790-0012", "松山市湊町1の2の3", "ナナキューゼロノゼロゼロイチニー"),
+        ("高知県", "780-0841", "高知市帯屋町1の2の3", "ナナハチゼロノゼロハチヨンイチ"),
+        ("福岡県", "803-0812", "北九州市小倉北区室町1の2の3", "ハチマルサンノゼロハチイチニー"),
+        ("佐賀県", "840-0801", "佐賀市駅前中央1の2の3", "ハチヨンゼロノゼロハチゼロイチ"),
+        ("長崎県", "850-0058", "長崎市尾上町1の2の3", "ハチゴーゼロノゼロゼロゴーハチ"),
+        ("熊本県", "860-0808", "熊本市中央区手取本町1の2の3", "ハチロクゼロノゼロハチゼロハチ"),
+        ("大分県", "874-0920", "別府市北浜1の2の3", "ハチナナヨンノゼロキューニーゼロ"),
+        ("宮崎県", "880-0805", "宮崎市橘通東1の2の3", "ハチハチゼロノゼロハチゼロゴー"),
+        ("鹿児島県", "892-0842", "鹿児島市東千石町1の2の3", "ハチキューニーノゼロハチヨンニー"),
+        ("沖縄県", "901-0155", "那覇市金城1の2の3", "キューマルイチノゼロイチゴーゴー"),
+    ],
+)
+def test_postal_numbers_and_addresses_across_all_47_prefectures(
+    prefecture: str,
+    postal_code: str,
+    address_body: str,
+    expected_postal_kana: str,
+) -> None:
+    """
+    47都道府県の多様な郵便番号と架空番地付きの住所で、桁読みと地名直後の番地分離を検証する。
+    """
+
+    postal_with_hyphen = f"〒{postal_code}"
+    assert _g2p(postal_with_hyphen, kana=True).endswith(expected_postal_kana)
+    assert "pau" not in _g2p(postal_with_hyphen).split()
+
+    postal_without_hyphen = f"郵便番号{postal_code.replace('-', '')}"
+    assert _g2p(postal_without_hyphen, kana=True).endswith(
+        expected_postal_kana.replace("ノ", "", 1)
+    )
+
+    full_address = f"〒{postal_code} {prefecture}{address_body}"
+    features = pyopenjtalk.run_frontend(full_address, use_tsqyomi=False)
+    lot_index = next(
+        index
+        for index, feature in enumerate(features)
+        if index > 6
+        and feature["string"] in {"一", "二"}
+        and index + 1 < len(features)
+        and features[index + 1]["string"] == "の"
+    )
+    assert features[lot_index]["chain_flag"] == 0
