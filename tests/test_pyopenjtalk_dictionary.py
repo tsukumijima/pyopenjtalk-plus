@@ -5333,6 +5333,90 @@ def test_zentou_compound_accent_nuclei(text: str, expected_prosody: str) -> None
     assert pyopenjtalk.g2p_prosody(text) == expected_prosody.split()
 
 
+@pytest.mark.parametrize(
+    ("text", "surface", "reading", "pronunciation", "phonemes", "prosody"),
+    [
+        ("VISAカード", "ＶＩＳＡ", "ビザ", "ビザ", "b i z a", "^bi[zaka]ado$"),
+        ("VISAで支払う", "ＶＩＳＡ", "ビザ", "ビザ", "b i z a", "^bi]zade#shI[hara]u$"),
+        (
+            "葉ネギの「九条ネギ」",
+            "九条ネギ",
+            "クジョウネギ",
+            "クジョーネギ",
+            "k u j o o n e g i",
+            "^ha[ne]gino#ku[joone]gi$",
+        ),
+        (
+            "九条ネギ",
+            "九条ネギ",
+            "クジョウネギ",
+            "クジョーネギ",
+            "k u j o o n e g i",
+            "^ku[joone]gi$",
+        ),
+        (
+            "九条ねぎ",
+            "九条ねぎ",
+            "クジョウネギ",
+            "クジョーネギ",
+            "k u j o o n e g i",
+            "^ku[joone]gi$",
+        ),
+        ("九条葱", "九条葱", "クジョウネギ", "クジョーネギ", "k u j o o n e g i", "^ku[joone]gi$"),
+        (
+            "上・下流コスト",
+            "上・下流",
+            "ジョウカリュウ",
+            "ジョーカリュー",
+            "j o o k a ry u u",
+            "^jo[okaryuuko]sUto$",
+        ),
+        (
+            "上・下水道",
+            "上・下水道",
+            "ジョウゲスイドウ",
+            "ジョーゲスイドー",
+            "j o o g e s u i d o o",
+            "^jo[ogesu]idoo$",
+        ),
+    ],
+)
+def test_dictionary_readings_for_names_and_middle_dot_compounds(
+    text: str, surface: str, reading: str, pronunciation: str, phonemes: str, prosody: str
+) -> None:
+    """
+    カードブランドの「VISA」を濁音で読み、野菜の「九条ねぎ」を条番号として読まないことを確認する。
+    省略を表す中黒を含む「上・下流」「上・下水道」は、ポーズを挟まず1語に対応付ける。
+    """
+
+    feature = next(
+        feature for feature in pyopenjtalk.run_frontend(text) if feature["string"] == surface
+    )
+    assert (feature["read"], feature["pron"]) == (reading, pronunciation)
+    assert pronunciation in pyopenjtalk.g2p(text, kana=True)
+    assert "".join(pyopenjtalk.g2p_prosody(text)) == prosody
+    entry = next(entry for entry in pyopenjtalk.g2p_mapping(text) if entry["surface"] == surface)
+    assert entry["phonemes"] == phonemes.split()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("憲法九条", "ケンポーキュージョー"),
+        ("第九条", "ダイキュージョー"),
+        ("上・中・下", "ウエ・チュウ・シタ"),
+    ],
+)
+def test_kujo_vegetable_and_middle_dot_entries_keep_other_readings(
+    text: str, expected: str
+) -> None:
+    """
+    野菜名の「九条」と省略を表す中黒の複合語を追加しても、法律の条番号と「上・中・下」の列挙は従来どおりに読む。
+    """
+
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+
+
 @pytest.mark.parametrize(("text", "expected"), RENDAKU_GATA_CASES)
 def test_rendaku_gata_compound_readings(text: str, expected: str) -> None:
     """

@@ -445,6 +445,74 @@ def test_gousha_uses_counter_accent_after_numerals_and_heiban_when_standalone() 
 
 
 @pytest.mark.parametrize(
+    ("text", "expected_prosody"),
+    [
+        ("1年次に履修する", "^i[chine]Njini#ri[shuusuru$"),
+        ("2年次に進む", "^ni[ne]Njini#su[sumu$"),
+        ("3年次から", "^sa[Nne]Njikara$"),
+        ("M1年次に履修する", "^e]mu#i[chine]Njini#ri[shuusuru$"),
+        ("M2年次", "^e]mu#ni[ne]Nji$"),
+    ],
+)
+def test_nenji_uses_counter_after_numerals(text: str, expected_prosody: str) -> None:
+    """
+    学年を表す「1年次に」「M1年次に」などでは、「年」と副詞の「次に」に分かれず、接尾助数詞の「年次」が「ネンジ」と読まれる。
+    """
+
+    feature = next(
+        feature for feature in pyopenjtalk.run_frontend(text) if feature["string"] == "年次"
+    )
+    assert (feature["pos_group1"], feature["pos_group2"], feature["pron"]) == (
+        "接尾",
+        "助数詞",
+        "ネンジ",
+    )
+    assert "".join(pyopenjtalk.g2p_prosody(text)) == expected_prosody
+
+
+@pytest.mark.parametrize(
+    ("text", "reading"),
+    [
+        ("4年次から", "ヨネンジカラ"),
+        ("2024年次報告書", "ニセンニジューヨネンジホーコクショ"),
+        ("1年次に履修する", "イチネンジニリシュースル"),
+    ],
+)
+def test_nenji_shares_numeral_prosody_with_nendo(text: str, reading: str) -> None:
+    """
+    学年の「4年次」と暦年が付く「2024年次報告書」の「四」を「ヨ」と読む。
+    「年次」の前の音便と核、前後の句境界は、同じ数に「年度」が続く場合とそろえる。
+    """
+
+    assert _g2p(text, kana=True) == reading
+    assert _prosody(text) == _prosody(text.replace("年次", "年度")).replace("Ndo", "Nji")
+
+
+@pytest.mark.parametrize(
+    ("text", "surface", "expected"),
+    [
+        ("年次", "年次", "ネンジ"),
+        ("年次報告", "年次", "ネンジホーコク"),
+        ("年次総会", "年次", "ネンジソーカイ"),
+        ("毎年次に進む", "次に", "マイトシツギニススム"),
+        ("今年の次に", "次に", "コトシノツギニ"),
+    ],
+)
+def test_nenji_counter_keeps_general_noun_and_separate_next(
+    text: str, surface: str, expected: str
+) -> None:
+    """
+    「年次」が報告や総会の種類を示す場合は一般名詞のまま読み、「毎年次に進む」「今年の次に」の「次に」は独立した語として読む。
+    """
+
+    feature = next(
+        feature for feature in pyopenjtalk.run_frontend(text) if feature["string"] == surface
+    )
+    assert feature["pos_group1"] != "接尾"
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+
+
+@pytest.mark.parametrize(
     "written,positional",
     [
         ("二〇万円", "20万円"),
