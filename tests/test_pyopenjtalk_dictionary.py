@@ -3040,6 +3040,59 @@ def test_year_followed_by_spring_preserves_related_readings(text: str, expected:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("九十九（同十一）年", "キュージューキュー（ドージューイチ）ネン"),
+        ("九十九(同22)年", "キュージューキュー（ドーニジューニ）ネン"),
+        ("前年の九十九（同十一）年", "ゼンネンノキュージューキュー（ドージューイチ）ネン"),
+    ],
+)
+def test_ninety_nine_before_parenthetical_year(text: str, expected: str) -> None:
+    """
+    同じ年を別の暦で併記した「九十九（同十一）年」では、括弧を挟んでも「九十九」を年数として読む。
+    元の「九十九」の文字範囲を保ったまま「キュージューキュ＼ー」の音素とアクセントを返す。
+    """
+
+    feature = next(
+        feature for feature in pyopenjtalk.run_frontend(text) if feature["string"] == "九十九"
+    )
+    assert (feature["read"], feature["pron"], feature["acc"], feature["mora_size"]) == (
+        "キュウジュウキュウ",
+        "キュージューキュー",
+        5,
+        6,
+    )
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+    assert "kyu[ujuukyu]u" in "".join(pyopenjtalk.g2p_prosody(text))
+
+    entry = next(entry for entry in pyopenjtalk.g2p_mapping(text) if entry["surface"] == "九十九")
+    start = text.index("九十九")
+    assert entry["char_span"] == (start, start + len("九十九"))
+    assert entry["phonemes"] == "ky u u j u u ky u u".split()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("九十九（同）年", "ツクモ（ドー）ネン"),
+        ("九十九（同月）年", "ツクモ（ドーゲツ）ネン"),
+        ("九十九（同・十一）年", "ツクモ（ドー・ジューイチ）ネン"),
+        ("九十九（同十一）歳", "ツクモ（ドージューイチ）トシ"),
+        ("九十九さん", "ツクモサン"),
+        ("九十九里", "クジュークリ"),
+        ("九十九島", "クジュークシマ"),
+    ],
+)
+def test_parenthetical_year_keeps_other_ninety_nine_readings(text: str, expected: str) -> None:
+    """
+    括弧内に数がなかったり、閉じ括弧の後が「年」以外だったりする場合は、「九十九」を年数に読み替えない。
+    姓の「九十九」と地名の「九十九里」「九十九島」も、それぞれの辞書の読みを保つ。
+    """
+
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
         ("大黒様に手を合わせる。", "ダイコクサマニテヲアワセル。"),
         ("大黒様の木像を磨く。", "ダイコクサマノモクゾーヲミガク。"),
         ("七福神の大黒様を描く。", "シチフクジンノダイコクサマヲエガク。"),

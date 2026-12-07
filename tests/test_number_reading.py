@@ -513,6 +513,127 @@ def test_nenji_counter_keeps_general_noun_and_separate_next(
 
 
 @pytest.mark.parametrize(
+    ("text", "reading"),
+    [
+        ("九十九（同十一）年度", "キュージューキュー（ドージューイチ）ネンド"),
+        ("九十九（同十一）年末", "キュージューキュー（ドージューイチ）ネンマツ"),
+        ("九十九（同十一）年度末", "キュージューキュー（ドージューイチ）ネンドマツ"),
+        ("九十九（同十一）年度内", "キュージューキュー（ドージューイチ）ネンドナイ"),
+        ("九十九（同十一）年齢", "ツクモ（ドージューイチ）ネンレー"),
+        ("九十九（同一）年齢", "ツクモ（ドーイツ）ネンレー"),
+        ("九十九年（同一）", "キュージューキューネン（ドーイツ）"),
+        ("同一人物", "ドーイチジンブツ"),
+        ("同一の条件", "ドーイツノジョーケン"),
+    ],
+)
+def test_parenthetical_year_reading_requires_calendar_year(text: str, reading: str) -> None:
+    """
+    「年度末」などが閉じ括弧の後にあれば暦年の併記として読み、「年齢」では「九十九」を「ツクモ」と読む。
+    「九十九年（同一）」や熟語の「同一」は、文脈に応じて辞書が選んだ読みを保つ。
+    """
+
+    assert _g2p(text, kana=True) == reading
+    if text.endswith(("年度", "年末", "年度内")):
+        assert _prosody(text).startswith("^kyu[ujuukyu]u#")
+
+
+@pytest.mark.parametrize(
+    "text", ["九十九（同一）年", "九十九（同一）年度", "九十九（同一）年末", "西暦九十九（同一）年"]
+)
+def test_parenthetical_kanji_one_matches_digit_prosody(text: str) -> None:
+    """
+    暦年を併記した「九十九（同一）年」の「同一」は「同１」と同じ読み・核・句境界にする。
+    「西暦」に続いて「九十九」が3形態素に分かれる場合にも、「同」と「一」の韻律は入力の各文字に対応する。
+    """
+
+    digit_text = text.replace("同一", "同１")
+    assert _g2p(text, kana=True) == _g2p(digit_text, kana=True)
+    assert _prosody(text) == _prosody(digit_text)
+    mapping = pyopenjtalk.g2p_mapping_prosody(text)
+    start = text.index("同一")
+    assert [
+        (entry["surface"], entry["char_span"], entry["accent_nucleus"])
+        for entry in mapping
+        if start <= entry["char_span"][0] < start + 2
+    ] == [
+        ("同", (start, start + 1), 1),
+        ("一", (start + 1, start + 2), 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("dictionary_entry", "expected"),
+    [
+        (
+            "九十九,1350,1350,-5000,名詞,固有名詞,人名,姓,*,*,九十九,ツクモ,ツクモ,1/3,C2",
+            "ツクモ（ドーイチ）ネン",
+        ),
+        (
+            "同一,1345,1345,-5000,名詞,一般,*,*,*,*,同一,ドウイツ,ドーイツ,3/4,*",
+            "キュージューキュー（ドーイツ）ネン",
+        ),
+    ],
+)
+def test_parenthetical_year_keeps_each_protected_reading(
+    tmp_path: Path, dictionary_entry: str, expected: str
+) -> None:
+    """
+    「九十九」と「同一」のどちらかをユーザー辞書で保護した場合は、その語の読みと核を保つ。
+    暦年の併記としての読み補正は、保護していない語に適用する。
+    """
+
+    user_csv = tmp_path / "protected_year.csv"
+    user_dic = tmp_path / "protected_year.dic"
+    user_csv.write_text(dictionary_entry + "\n", encoding="utf-8")
+    pyopenjtalk.mecab_dict_index(str(user_csv), str(user_dic))
+    jtalk = pyopenjtalk.OpenJTalk(
+        dn_mecab=pyopenjtalk.OPEN_JTALK_DICT_DIR,
+        userdic=str(user_dic).encode("utf-8"),
+        userdic_reading_protection=[True],
+    )
+    text = "九十九（同一）年"
+    assert pyopenjtalk.g2p(text, kana=True, jtalk=jtalk) == expected
+    surface = dictionary_entry.split(",", 1)[0]
+    protected = next(
+        node for node in pyopenjtalk.run_frontend(text, jtalk=jtalk) if node["string"] == surface
+    )
+    assert protected["is_reading_protected"] is True
+    assert protected["acc"] == (1 if surface == "九十九" else 3)
+
+
+def test_parenthetical_kanji_one_split_keeps_later_user_dictionary_reading(
+    tmp_path: Path,
+) -> None:
+    """
+    「九十九（同一）年」の「同一」を分割しても、直後にあるユーザー辞書登録語の読みと核を保護する。
+    """
+
+    user_csv = tmp_path / "protected_name.csv"
+    user_dic = tmp_path / "protected_name.dic"
+    user_csv.write_text(
+        "正一,1288,1288,100,名詞,固有名詞,人名,名,*,*,正一,マサイチ,マサイチ,2/4,*\n",
+        encoding="utf-8",
+    )
+    pyopenjtalk.mecab_dict_index(str(user_csv), str(user_dic))
+    jtalk = pyopenjtalk.OpenJTalk(
+        dn_mecab=pyopenjtalk.OPEN_JTALK_DICT_DIR,
+        userdic=str(user_dic).encode("utf-8"),
+        userdic_reading_protection=[True],
+    )
+    features = pyopenjtalk.run_frontend(
+        "九十九（同一）年。正一", use_sudachi_kanji_yomi=True, jtalk=jtalk
+    )
+    assert [feature["string"] for feature in features[2:4]] == ["同", "一"]
+    name = features[-1]
+    assert (name["string"], name["read"], name["acc"], name["is_reading_protected"]) == (
+        "正一",
+        "マサイチ",
+        2,
+        True,
+    )
+
+
+@pytest.mark.parametrize(
     "written,positional",
     [
         ("二〇万円", "20万円"),

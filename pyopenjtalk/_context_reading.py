@@ -9,6 +9,30 @@ from .types import NJDFeature
 from .utils import fill_missing_feature_flags, split_kana_mora
 
 
+# 同年を表す括弧書きでは、品詞が「数」にならない大字や漢数字の並びも認める
+_YEAR_NUMERAL_CHARACTERS = frozenset(
+    "〇零一二三四五六七八九十百千万億兆壱弐参拾廿卅0123456789０１２３４５６７８９"
+)
+_CALENDAR_YEAR_SURFACES = frozenset(
+    {
+        "年",
+        "年度",
+        "年末",
+        "年初",
+        "年内",
+        "年間",
+        "年代",
+        "年中",
+        "年度末",
+        "年度内",
+        "年度始め",
+        "年度はじめ",
+        "年度替わり",
+        "年度替り",
+        "年度がわり",
+    }
+)
+
 # 文脈による読み補正で、前後の語から読みを決めるときに使う語の集合
 ## 「〜の下」を「モト」と読ませる抽象名詞
 _ABSTRACT_NO_PREDECESSORS = frozenset(
@@ -370,7 +394,8 @@ def modify_context_reading(njd_features: list[NJDFeature]) -> list[NJDFeature]:
 
     # 公開関数の入口なので、読み保護の印のない古い形の素性を渡されても動くよう、ここで欠けた印を補う
     fill_missing_feature_flags(njd_features)
-    for index in range(len(njd_features)):
+    index = 0
+    while index < len(njd_features):
         # 前後の語との組み合わせで読みが決まる規則は、当たったものをすべて同じ形態素に重ねて適用する
         for independent_rule in (
             _read_hair_tying_motoyui,
@@ -412,6 +437,8 @@ def modify_context_reading(njd_features: list[NJDFeature]) -> list[NJDFeature]:
             _read_age_before_twenty,
             _read_age_past_twenty,
             _read_counted_too,
+            _read_ninety_nine_before_parenthetical_year,
+            _split_same_year_one,
             _read_all_day_juu,
             _read_kin,
             _read_mae_after_sahen_noun,
@@ -441,6 +468,7 @@ def modify_context_reading(njd_features: list[NJDFeature]) -> list[NJDFeature]:
         ):
             if exclusive_rule(njd_features, index):
                 break
+        index += 1
 
     return njd_features
 
@@ -2093,6 +2121,154 @@ def _read_counted_too(njd_features: list[NJDFeature], index: int) -> bool:
         _set_reading(njd_features, index, "トオ", "トー")
         return True
     return False
+
+
+def _is_year_numeral_feature(feature: NJDFeature) -> bool:
+    """
+    暦年を併記するときに、品詞または表層形で数詞を判定する。
+
+    Args:
+        feature (NJDFeature): 判定対象の形態素
+
+    Returns:
+        bool: 品詞が「数」か、表層形が年数に使う数字だけで構成される場合は True
+    """
+
+    surface = feature["string"]
+    return feature["pos_group1"] == "数" or (
+        surface != "" and _YEAR_NUMERAL_CHARACTERS.issuperset(surface)
+    )
+
+
+def _read_ninety_nine_before_parenthetical_year(njd_features: list[NJDFeature], index: int) -> bool:
+    """
+    「九十九（同十一）年」のように別の暦での年を併記した箇所では、「九十九」を年数として読む。
+
+    Args:
+        njd_features (list[NJDFeature]): 補正対象の NJDNode 用 features
+        index (int): 補正する形態素の位置
+
+    Returns:
+        bool: 規則の条件に当たり、後続の規則を試さない場合は True
+    """
+
+    feature = njd_features[index]
+    if feature["string"] != "九十九" or feature["is_reading_protected"] is True:
+        return False
+
+    opening = _feature_at(njd_features, index + 1)
+    annotation = _feature_at(njd_features, index + 2)
+    if (
+        opening is None
+        or opening["string"] not in {"（", "("}
+        or annotation is None
+        or not annotation["string"].startswith("同")
+    ):
+        return False
+
+    # 「同」と数が1形態素になる場合は、その後半も数として検査する
+    annotation_number = annotation["string"][1:]
+    if any(character not in _YEAR_NUMERAL_CHARACTERS for character in annotation_number):
+        return False
+    has_number = annotation_number != ""
+    cursor = index + 3
+    while cursor < len(njd_features):
+        numeral = njd_features[cursor]
+        if _is_year_numeral_feature(numeral) is False:
+            break
+        has_number = True
+        cursor += 1
+
+    # 括弧内が「同」と数だけで、閉じ括弧の後に暦年を表す名詞が続く場合に限る
+    closing = _feature_at(njd_features, cursor)
+    year = _feature_at(njd_features, cursor + 1)
+    if (
+        has_number is False
+        or closing is None
+        or closing["string"] not in {"）", ")"}
+        or year is None
+        or year["string"] not in _CALENDAR_YEAR_SURFACES
+        or year["pos"] != "名詞"
+    ):
+        return False
+
+    # 数詞の「キュ＼ージュー・キュ＼ー」を1形態素で読むため、末尾の「キュ」に相当する5モーラ目に核を置く
+    _set_reading(njd_features, index, "キュウジュウキュウ", "キュージューキュー")
+    feature["chain_flag"] = 0
+    _set_accent(njd_features, index, 5)
+    return True
+
+
+def _split_same_year_one(njd_features: list[NJDFeature], index: int) -> bool:
+    """
+    年数に続く「（同一）年」の「同一」を、「同１」と同じ読みとアクセント句に分ける。
+
+    Args:
+        njd_features (list[NJDFeature]): 補正対象の NJDNode 用 features
+        index (int): 補正する形態素の位置
+
+    Returns:
+        bool: 規則の条件に当たり、後続の規則を試さない場合は True
+    """
+
+    feature = njd_features[index]
+    if (
+        feature["string"] != "同一"
+        or feature["read"] != "ドウイツ"
+        or feature["is_reading_protected"] is True
+    ):
+        return False
+
+    preceding_year = _feature_at(njd_features, index - 2)
+    opening = _feature_at(njd_features, index - 1)
+    closing = _feature_at(njd_features, index + 1)
+    year = _feature_at(njd_features, index + 2)
+    if (
+        preceding_year is None
+        or _is_year_numeral_feature(preceding_year) is False
+        or opening is None
+        or opening["string"] not in {"（", "("}
+        or closing is None
+        or closing["string"] not in {"）", ")"}
+        or year is None
+        or year["string"] not in _CALENDAR_YEAR_SURFACES
+        or year["pos"] != "名詞"
+    ):
+        return False
+
+    # 「同１」の「ド＼ー・イチ＼」に合わせ、元の1形態素を読みと核の異なる2形態素に分ける
+    same_year_prefix = feature.copy()
+    same_year_prefix.update(
+        string="同",
+        orig="同",
+        pos="接頭詞",
+        pos_group1="名詞接続",
+        pos_group2="*",
+        pos_group3="*",
+        read="ドウ",
+        pron="ドー",
+        mora_size=2,
+        chain_rule="P2",
+        chain_flag=0,
+    )
+    year_numeral = feature.copy()
+    year_numeral.update(
+        string="一",
+        orig="一",
+        pos_group1="数",
+        pos_group2="*",
+        pos_group3="*",
+        read="イチ",
+        pron="イチ",
+        mora_size=2,
+        chain_rule="C3",
+        chain_flag=0,
+    )
+    njd_features[index : index + 1] = [same_year_prefix, year_numeral]
+    # 単独の核も文脈の規則で確定した値へ更新する
+    _set_accent(njd_features, index, 1)
+    _set_accent(njd_features, index + 1, 2)
+    return True
 
 
 def _read_all_day_juu(njd_features: list[NJDFeature], index: int) -> bool:

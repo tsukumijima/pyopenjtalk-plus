@@ -998,7 +998,9 @@ def apply_postprocessing(
         if feature["is_reading_protected"] is True
     ]
     # 後処理の規則が読みや発音を書き換えた形態素を、関数ごとに印を付けずに見分けられるよう、規則を当てる前の読みと発音を控えておく
-    readings_before_rules = [(feature["read"], feature["pron"]) for feature in njd_features]
+    readings_before_rules: list[tuple[str, str] | None] = [
+        (feature["read"], feature["pron"]) for feature in njd_features
+    ]
     if use_vanilla is False:
         # フィラーのアクセントは読み変更より先に補正する既存の処理順序を維持する
         njd_features = modify_filler_accent(njd_features)
@@ -1013,26 +1015,45 @@ def apply_postprocessing(
                     jtalk=resolved_jtalk,
                 )
         njd_features = suppress_unnatural_auxiliary_u_long_vowel(njd_features)
+        features_before_context = njd_features.copy()
         njd_features = modify_context_reading(njd_features)
         njd_features = modify_old_province_yomi(njd_features)
         njd_features = restore_loanword_kana(njd_features)
         njd_features = read_unknown_kanji(njd_features, text)
 
-        # 読みを書き換える補正が増えても個別に例外を書かずに済むよう、保護した形態素の読みはここでまとめて辞書の値に戻す
-        ## 形態素の位置で戻すので、ここまでの後処理は形態素の数を変えてはならない (変える処理を足すなら文字位置で戻す形に変える)
+        # 文脈読み補正で語を分割した場合は、元の形態素を見つけて読みに対応する位置を引き直す
+        if len(njd_features) != len(features_before_context):
+            original_readings = {
+                id(feature): reading
+                for feature, reading in zip(
+                    features_before_context, readings_before_rules, strict=True
+                )
+            }
+            readings_before_rules = [original_readings.get(id(feature)) for feature in njd_features]
+            current_indices = {id(feature): index for index, feature in enumerate(njd_features)}
+            protected_readings = [
+                (
+                    current_indices[id(features_before_context[index])],
+                    read,
+                    pronunciation,
+                    mora_size,
+                    acc,
+                )
+                for index, read, pronunciation, mora_size, acc in protected_readings
+            ]
+
+        # 保護した形態素の読みは、各規則を適用した後にまとめて辞書の値に戻す
         for index, read, pronunciation, mora_size, _acc in protected_readings:
             feature = njd_features[index]
             feature["read"] = read
             feature["pron"] = pronunciation
             feature["mora_size"] = mora_size
 
-        # ここまでの後処理は形態素の数を変えないので、位置ごとに規則の前後の読みを比べて、読みを書き換えた形態素に印を付ける
+        # 規則の前後で読みを比べ、読みを書き換えた形態素と分割で新しく作った形態素に印を付ける
         ## 印は呼び出し元が「辞書から読みが変わった語」を見分けるためのものなので、読みを変えずに発音だけを書き換えた形態素 (外来語の表記の復元など) には付けない
         ## 読み保護で辞書の値へ戻した形態素は、比べると前と同じなので印が付かない
-        for feature, (read_before_rules, _) in zip(
-            njd_features, readings_before_rules, strict=True
-        ):
-            if feature["read"] != read_before_rules:
+        for feature, reading_before_rules in zip(njd_features, readings_before_rules, strict=True):
+            if reading_before_rules is None or feature["read"] != reading_before_rules[0]:
                 feature["is_reading_rewritten"] = True
 
         # NJD は書き換える前の発音で母音の無声化を判定したので、読みか発音を書き換えた形態素とその直前の形態素の末尾は、書き換えた後の発音で判定し直す
