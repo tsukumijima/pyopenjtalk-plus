@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -197,14 +198,214 @@ def test_nfkc_expansion_across_morphs_owns_original_character_once(text: str) ->
     assert pyopenjtalk.g2p_prosody(text, normalize_mode="NFKC")
 
 
-def test_g2p_mapping_char_span_covers_odori_combination_target() -> None:
-    """踊り字と後続形態素の結合結果が、消費した入力範囲全体を指す。"""
+@pytest.mark.parametrize("mark", ["々", "〻"])
+@pytest.mark.parametrize("space", ["", " "])
+def test_g2p_mapping_char_span_covers_odori_combination_target(mark: str, space: str) -> None:
+    """
+    「学生々活」「学生〻 活」などの踊り字と「活」が「生活」に結合しても、元の入力を欠落なく覆う。
+    結合内の空白は音素「sp」として返し、その文字範囲を「生活」と重複させない。
+    """
 
-    mapping = pyopenjtalk.g2p_mapping("学生々活")
-    assert [(entry["surface"], entry["char_span"]) for entry in mapping] == [
+    text = f"学生{mark}{space}活"
+    mapping = pyopenjtalk.g2p_mapping(text)
+    prosody_mapping = pyopenjtalk.g2p_mapping_prosody(text)
+    expected_spans = [
         ("学生", (0, 2)),
-        ("生活", (2, 4)),
+        ("生活", (2, len(text))),
     ]
+    if space:
+        expected_spans.append(("　", (0, 0)))
+        assert mapping[-1]["phonemes"] == ["sp"]
+        assert prosody_mapping[-1]["phonemes"] == [
+            {"kind": "Phoneme", "phoneme": "sp", "pitch": None}
+        ]
+    for entries in (mapping, prosody_mapping):
+        assert [(entry["surface"], entry["char_span"]) for entry in entries] == expected_spans
+        _assert_char_spans_cover_text_once(text, entries)
+    assert "".join(pyopenjtalk.g2p_prosody(text)) == (
+        "^ga[kUseeseekatsusp$" if space else "^ga[kUseeseekatsu$"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "reading", "phonemes"),
+    [
+        ("代〻", "ダイダイ", "d a i d a i"),
+        ("時〻", "トキドキ", "t o k i d o k i"),
+        ("時〻〻", "トキドキドキ", "t o k i d o k i d o k i"),
+        ("代々〻", "ダイダイダイ", "d a i d a i d a i"),
+        ("代々〻〻", "ダイダイダイダイ", "d a i d a i d a i d a i"),
+        ("代〻〻〻", "ダイダイダイダイ", "d a i d a i d a i d a i"),
+        ("代々々々", "ダイダイダイダイ", "d a i d a i d a i d a i"),
+        ("代〻〻〻〻", "ダイダイダイダイダイ", "d a i d a i d a i d a i d a i"),
+        ("甲〻", "コーコー", "k o o k o o"),
+        ("㐧〻", "ダイダイ", "d a i d a i"),
+        ("𩸽〻", "ホッケホッケ", "h o cl k e h o cl k e"),
+    ],
+)
+def test_vertical_iteration_mark_preserves_spelling_and_repeat_reading(
+    text: str, reading: str, phonemes: str
+) -> None:
+    """
+    二の字点は「時々」の連濁を含む辞書の読みや、辞書にない「甲〻」の直前の漢字の読みを得る。
+    連続する二の字点や「々」と混在する場合にも、元の文字位置と音素の対応を保つ。
+    """
+
+    assert pyopenjtalk.g2p(text, kana=True) == reading
+    mapping = pyopenjtalk.g2p_mapping(text)
+    assert "".join(entry["surface"] for entry in mapping) == text
+    assert [phoneme for entry in mapping for phoneme in entry["phonemes"]] == phonemes.split()
+    _assert_char_spans_cover_text_once(text, mapping)
+    prosody_mapping = pyopenjtalk.g2p_mapping_prosody(text)
+    assert "".join(entry["surface"] for entry in prosody_mapping) == text
+    _assert_char_spans_cover_text_once(text, prosody_mapping)
+
+
+@pytest.mark.parametrize("selector", ["\ufe00", "\U000e0100"])
+def test_vertical_iteration_mark_repeats_kanji_with_selector(selector: str) -> None:
+    """
+    異体字セレクターが付いた「辻」の後の二の字点も、横書きの「々」と同じく漢字を繰り返す。
+    音素と韻律のマッピングには、セレクターを含む元の表記と文字範囲を返す。
+    """
+
+    text = f"辻{selector}〻"
+    horizontal_text = f"辻{selector}々"
+    assert (
+        pyopenjtalk.g2p(text, kana=True)
+        == pyopenjtalk.g2p(horizontal_text, kana=True)
+        == "ツジツジ"
+    )
+    assert pyopenjtalk.g2p_prosody(text) == pyopenjtalk.g2p_prosody(horizontal_text)
+    for mapping in (pyopenjtalk.g2p_mapping(text), pyopenjtalk.g2p_mapping_prosody(text)):
+        assert [(entry["surface"], entry["char_span"]) for entry in mapping] == [
+            (f"辻{selector}", (0, 2)),
+            ("〻", (2, 3)),
+        ]
+        _assert_char_spans_cover_text_once(text, mapping)
+
+
+@pytest.mark.parametrize(
+    ("text", "reading", "expected_spans"),
+    [
+        ("時〻刻〻変わる", "ジジコッコクカワル", [("時〻刻〻", (0, 4)), ("変わる", (4, 7))]),
+        ("日〻の生活", "ヒビノセーカツ", [("日〻", (0, 2)), ("の", (2, 3)), ("生活", (3, 5))]),
+    ],
+)
+def test_vertical_iteration_mark_uses_dictionary_word_and_accent_phrase(
+    text: str, reading: str, expected_spans: list[tuple[str, tuple[int, int]]]
+) -> None:
+    """
+    「時〻刻〻」は辞書の副詞「時々刻々」の読みを使い、「日〻の」は横書きと同じく1つのアクセント句になる。
+    韻律のマッピングでは元の二の字点と文字範囲を保つ。
+    """
+
+    horizontal_text = text.replace("〻", "々")
+    assert pyopenjtalk.g2p(text, kana=True) == reading
+    assert pyopenjtalk.g2p_prosody(text) == pyopenjtalk.g2p_prosody(horizontal_text)
+    mapping = pyopenjtalk.g2p_mapping_prosody(text)
+    assert [(entry["surface"], entry["char_span"]) for entry in mapping] == expected_spans
+    _assert_char_spans_cover_text_once(text, mapping)
+
+
+def test_vertical_iteration_mark_keeps_protected_user_dictionary_word(tmp_path: Path) -> None:
+    """
+    ユーザー辞書に登録した「時〻」は「時々」と別の読みと核を持つため、入力どおりの語として解析する。
+    音素と韻律のマッピングでも「トキトキ」の音素を元の2文字に対応させる。
+    """
+
+    text = "時〻"
+    user_csv = tmp_path / "iteration_mark.csv"
+    user_dic = tmp_path / "iteration_mark.dic"
+    user_csv.write_text(
+        "時〻,1345,1345,100,名詞,一般,*,*,*,*,時〻,トキトキ,トキトキ,2/4,*\n",
+        encoding="utf-8",
+    )
+    pyopenjtalk.mecab_dict_index(str(user_csv), str(user_dic))
+    jtalk = pyopenjtalk.OpenJTalk(
+        dn_mecab=pyopenjtalk.OPEN_JTALK_DICT_DIR,
+        userdic=str(user_dic).encode("utf-8"),
+        userdic_reading_protection=[True],
+    )
+
+    features = pyopenjtalk.run_frontend(text, jtalk=jtalk)
+    detailed_features, morphs = pyopenjtalk.run_frontend_detailed(text, jtalk=jtalk)
+    assert features == detailed_features
+    assert [
+        (feature["string"], feature["read"], feature["acc"], feature["is_reading_protected"])
+        for feature in features
+    ] == [(text, "トキトキ", 2, True)]
+    assert [(morph["surface"], morph["char_span"]) for morph in morphs] == [(text, (0, 2))]
+    assert pyopenjtalk.g2p(text, kana=True, jtalk=jtalk) == "トキトキ"
+
+    phoneme_mapping = pyopenjtalk.g2p_mapping(text, jtalk=jtalk)
+    prosody_mapping = pyopenjtalk.g2p_mapping_prosody(text, jtalk=jtalk)
+    for entries in (phoneme_mapping, prosody_mapping):
+        assert [(entry["surface"], entry["char_span"]) for entry in entries] == [(text, (0, 2))]
+    assert phoneme_mapping[0]["phonemes"] == "t o k i t o k i".split()
+    assert prosody_mapping[0]["accent_nucleus"] == 2
+
+    # 同じ文に別の二の字点があれば、ユーザー辞書の語に含まれない位置では置き換える
+    assert pyopenjtalk.g2p("時〻、日〻", kana=True, jtalk=jtalk) == "トキトキ、ヒビ"
+
+
+def test_vertical_iteration_mark_in_word_with_retained_itaiji() -> None:
+    """
+    「凛〻しい」は辞書の「凛々しい」と同じ読みを使い、辞書にある「凛」の字形を保つ。
+    音素と韻律のマッピングでは二の字点も元の表記へ戻し、入力を一度ずつ覆う。
+    """
+
+    text = "凛〻しい"
+    horizontal_text = "凛々しい"
+    assert pyopenjtalk.g2p(text, kana=True) == pyopenjtalk.g2p(horizontal_text, kana=True)
+    phoneme_mapping = pyopenjtalk.g2p_mapping(text)
+    prosody_mapping = pyopenjtalk.g2p_mapping_prosody(text)
+    for entries in (phoneme_mapping, prosody_mapping):
+        assert [(entry["surface"], entry["char_span"]) for entry in entries] == [
+            (text, (0, len(text)))
+        ]
+        _assert_char_spans_cover_text_once(text, entries)
+    assert phoneme_mapping[0]["phonemes"] == pyopenjtalk.g2p_mapping(horizontal_text)[0]["phonemes"]
+    assert (
+        prosody_mapping[0]["accent_nucleus"]
+        == pyopenjtalk.g2p_mapping_prosody(horizontal_text)[0]["accent_nucleus"]
+    )
+
+
+def test_vanilla_frontend_passes_vertical_iteration_mark_to_mecab() -> None:
+    """通常の OpenJTalk を指定したときは「時〻刻〻」を辞書の横書き表記へ置き換えずに解析する。"""
+
+    text = "時〻刻〻変わる"
+    _, morphs = pyopenjtalk.run_frontend_detailed(text, use_vanilla=True)
+    assert [morph["surface"] for morph in morphs] == ["時", "〻", "刻", "〻", "変わる"]
+    _assert_char_spans_cover_text_once(
+        text, pyopenjtalk.g2p_mapping_prosody(text, use_vanilla=True)
+    )
+
+
+@pytest.mark.parametrize("text", ["〻", "〻〻", "あ〻", "あ〻〻", "食べ〻", "代 〻", "代 〻〻"])
+def test_vertical_iteration_mark_without_adjacent_kanji_remains_a_symbol(text: str) -> None:
+    """
+    文頭や仮名・空白の後の二の字点は、連続しても記号として扱う。
+    音素と韻律のマッピングでは、各二の字点を元の位置にあるポーズとして返す。
+    """
+
+    reading = pyopenjtalk.g2p(text, kana=True)
+    assert isinstance(reading, str)
+    assert "々" not in reading
+    mark_count = text.count("〻")
+    assert reading.endswith("〻" * mark_count)
+
+    mapping = pyopenjtalk.g2p_mapping(text)
+    prosody_mapping = pyopenjtalk.g2p_mapping_prosody(text)
+    expected_spans = [
+        ("〻", (index, index + 1)) for index in range(len(text) - mark_count, len(text))
+    ]
+    for entries in (mapping, prosody_mapping):
+        _assert_char_spans_cover_text_once(text, entries)
+        actual_spans = [(entry["surface"], entry["char_span"]) for entry in entries[-mark_count:]]
+        assert actual_spans == expected_spans
+    assert all(entry["phonemes"] == ["pau"] for entry in mapping[-mark_count:])
+    assert all(entry["phonemes"] == [{"kind": "Pause"}] for entry in prosody_mapping[-mark_count:])
 
 
 def test_g2p_mapping_char_span_covers_multiple_morphs_without_gap() -> None:

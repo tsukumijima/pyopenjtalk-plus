@@ -1,5 +1,6 @@
 import difflib
 import unicodedata
+from collections.abc import Collection
 from threading import Lock, local
 from typing import Any, Literal, cast
 
@@ -374,6 +375,88 @@ def normalize_itaiji(
     return text.translate(_ITAIJI_TRANSLATION)
 
 
+def _is_cjk_ideograph(character: str) -> bool:
+    """
+    CJK 統合漢字 (拡張 A 以降と互換漢字を含む) かを判定する。
+
+    Args:
+        character (str): 判定する1文字
+
+    Returns:
+        bool: CJK 統合漢字または互換漢字なら True
+    """
+
+    codepoint = ord(character)
+    return (
+        0x3400 <= codepoint <= 0x4DBF
+        or 0x4E00 <= codepoint <= 0x9FFF
+        or 0xF900 <= codepoint <= 0xFAFF
+        or 0x20000 <= codepoint <= 0x3FFFF
+    )
+
+
+def is_variation_selector(character: str) -> bool:
+    """
+    異体字セレクターかを判定する。
+
+    Args:
+        character (str): 判定する1文字
+
+    Returns:
+        bool: 異体字セレクターなら True
+    """
+
+    codepoint = ord(character)
+    return 0xFE00 <= codepoint <= 0xFE0F or 0xE0100 <= codepoint <= 0xE01EF
+
+
+def normalize_kanji_iteration_marks(
+    text: str,
+    *,
+    previous_character: str = "",
+    inference_jtalk: OpenJTalk | None = None,
+) -> str:
+    """
+    漢字や「々」に続く二の字点「〻」を「々」に置き換え、横書きの辞書表記で解析できるようにする。
+    直前の文字は置き換え後の表記で判定し、漢字を繰り返す場合に限って連続する二の字点を置き換える。
+    異体字セレクターは出力に残し、直前の文字を判定するときは読み飛ばす。
+    ユーザー辞書の語に含まれる二の字点は、登録した読みを使うため元の表記を保つ。
+
+    Args:
+        text (str): 正規化対象のテキスト
+        previous_character (str): 入力の一部を照合するとき、その直前にある正規化済みの1文字
+        inference_jtalk (OpenJTalk | None): ユーザー辞書の語を確かめる OpenJTalk インスタンス
+            None の場合はユーザー辞書を照合せずに置き換える (デフォルト: None)
+
+    Returns:
+        str: 入力と同じ文字数で、二の字点を置き換えたテキスト
+    """
+
+    if "〻" not in text:
+        return text
+
+    kept_indices, kept_characters = _user_dictionary_character_positions(
+        text, {"〻"}, inference_jtalk=inference_jtalk
+    )
+    if "〻" in kept_characters:
+        return text
+
+    normalized_characters: list[str] = []
+    previous = previous_character
+    for index, character in enumerate(text):
+        if (
+            character == "〻"
+            and index not in kept_indices
+            and previous != ""
+            and (_is_cjk_ideograph(previous) or previous == "々")
+        ):
+            character = "々"
+        normalized_characters.append(character)
+        if is_variation_selector(character) is False:
+            previous = character
+    return "".join(normalized_characters)
+
+
 def normalize_unknown_itaiji(text: str, *, inference_jtalk: OpenJTalk) -> str:
     """
     辞書で読めない異体字を通用字へ置き換える。
@@ -387,25 +470,6 @@ def normalize_unknown_itaiji(text: str, *, inference_jtalk: OpenJTalk) -> str:
     Returns:
         str: 辞書で読めない異体字を通用字へ置き換えたテキスト
     """
-
-    def _is_kanji(character: str) -> bool:
-        """
-        CJK 統合漢字かを判定する。
-
-        Args:
-            character (str): 判定する1文字
-
-        Returns:
-            bool: CJK 統合漢字 (拡張 A 以降と互換漢字を含む) の場合は True
-        """
-
-        codepoint = ord(character)
-        return (
-            0x3400 <= codepoint <= 0x4DBF
-            or 0x4E00 <= codepoint <= 0x9FFF
-            or 0xF900 <= codepoint <= 0xFAFF
-            or 0x20000 <= codepoint <= 0x3FFFF
-        )
 
     def _is_resolved_replacement(
         index: int,
@@ -440,8 +504,8 @@ def normalize_unknown_itaiji(text: str, *, inference_jtalk: OpenJTalk) -> str:
         span_start, span_end = morph["char_span"]
         # 「𠮷」「﨔の木」のように前後に漢字がなく、置き換えた字だけで1語になるときは、その語の読みを使う
         if span_end - span_start == 1:
-            return (index == 0 or _is_kanji(text[index - 1]) is False) and (
-                index + 1 == len(text) or _is_kanji(text[index + 1]) is False
+            return (index == 0 or _is_cjk_ideograph(text[index - 1]) is False) and (
+                index + 1 == len(text) or _is_cjk_ideograph(text[index + 1]) is False
             )
         # 2字以上の語は、システム辞書の語のときだけ採る
         if morph["dictionary_index"] != 0:
@@ -573,42 +637,9 @@ def normalize_roman_numerals(text: str, *, inference_jtalk: OpenJTalk | None = N
     if any(character in _ROMAN_NUMERAL_VALUES for character in text) is False:
         return text
 
-    # ユーザー辞書の語の中にあるローマ数字の位置を集め、その語の登録した読みと読み保護を保つため置き換えない
-    ## 形態素の位置は MeCab 向けに正規化した本文上の位置なので、入力の1文字ずつを正規化して入力上の位置へ対応付ける
-    kept_indices: set[int] = set()
-    kept_characters: set[str] = set()
-    user_dictionary_count = (
-        len(inference_jtalk.userdic_reading_protection) if inference_jtalk is not None else 0
+    kept_indices, kept_characters = _user_dictionary_character_positions(
+        text, _ROMAN_NUMERAL_VALUES, inference_jtalk=inference_jtalk
     )
-    if inference_jtalk is not None and user_dictionary_count > 0:
-        _, morphs = inference_jtalk.run_mecab_detailed(text)
-        user_dictionary_morphs = [
-            morph
-            for morph in morphs
-            if morph["is_unknown"] is False
-            and 1 <= morph["dictionary_index"] <= user_dictionary_count
-        ]
-        user_dictionary_mecab_indices = {
-            mecab_index
-            for morph in user_dictionary_morphs
-            for mecab_index in range(*morph["char_span"])
-        }
-        mecab_indices = _mecab_index_by_original_index(text, inference_jtalk=inference_jtalk)
-        if mecab_indices is None:
-            # 位置を対応付けられない入力では、ユーザー辞書の語に現れるローマ数字の字をどこでも置き換えない
-            kept_characters = {
-                character
-                for morph in user_dictionary_morphs
-                for character in morph["surface"]
-                if character in _ROMAN_NUMERAL_VALUES
-            }
-        else:
-            kept_indices = {
-                index
-                for index, character in enumerate(text)
-                if character in _ROMAN_NUMERAL_VALUES
-                and mecab_indices[index] in user_dictionary_mecab_indices
-            }
 
     def _is_replaceable(index: int) -> bool:
         """
@@ -650,6 +681,58 @@ def normalize_roman_numerals(text: str, *, inference_jtalk: OpenJTalk | None = N
             pieces.append(numeral)
         index = end
     return "".join(pieces)
+
+
+def _user_dictionary_character_positions(
+    text: str,
+    target_characters: Collection[str],
+    *,
+    inference_jtalk: OpenJTalk | None,
+) -> tuple[set[int], set[str]]:
+    """
+    ユーザー辞書に一致した語の中から、元の表記を保つ文字の位置を集める。
+    入力と MeCab の文字位置を対応付けられない場合は、該当する文字を入力全体で保つ。
+
+    Args:
+        text (str): 正規化対象のテキスト
+        target_characters (Collection[str]): 正規化で置き換える文字の集合
+        inference_jtalk (OpenJTalk | None): ユーザー辞書の語を確かめる OpenJTalk インスタンス
+
+    Returns:
+        tuple[set[int], set[str]]: 保つ入力上の位置と、位置を対応付けられない場合に保つ文字
+    """
+
+    if inference_jtalk is None:
+        return set(), set()
+    user_dictionary_count = len(inference_jtalk.userdic_reading_protection)
+    if user_dictionary_count == 0:
+        return set(), set()
+
+    _, morphs = inference_jtalk.run_mecab_detailed(text)
+    user_dictionary_morphs = [
+        morph
+        for morph in morphs
+        if morph["is_unknown"] is False and 1 <= morph["dictionary_index"] <= user_dictionary_count
+    ]
+    mecab_indices = _mecab_index_by_original_index(text, inference_jtalk=inference_jtalk)
+    if mecab_indices is None:
+        return set(), {
+            character
+            for morph in user_dictionary_morphs
+            for character in morph["surface"]
+            if character in target_characters
+        }
+
+    user_dictionary_mecab_indices = {
+        mecab_index
+        for morph in user_dictionary_morphs
+        for mecab_index in range(*morph["char_span"])
+    }
+    return {
+        index
+        for index, character in enumerate(text)
+        if character in target_characters and mecab_indices[index] in user_dictionary_mecab_indices
+    }, set()
 
 
 def _mecab_index_by_original_index(source: str, *, inference_jtalk: OpenJTalk) -> list[int] | None:
@@ -1481,7 +1564,7 @@ def split_prefix_accent_phrase(njd_features: list[NJDFeature]) -> list[NJDFeatur
 def detect_odori_unit(read: str) -> int | None:
     """
     読み文字列を清音化し、末尾の繰り返し単位 (周期) を検出する。
-    「々」の展開で直前トークンが既に踊り字展開済みの場合に、繰り返しの基底単位を特定するために使う。
+    「々」「〻」の展開で直前トークンが既に踊り字展開済みの場合に、繰り返しの基底単位を特定するために使う。
 
     例: 「サマザマ」→ 清音化→ 「サマサマ」→ モーラ ["サ","マ","サ","マ"] → 周期 2 (「サマ」が繰り返し)
 
@@ -1514,7 +1597,8 @@ def process_odori_features(
     jtalk: OpenJTalk | None = None,
 ) -> list[NJDFeature]:
     """
-    踊り字（々）と一の字点（ゝ、ゞ、ヽ、ヾ）の読みを適切に処理する後処理関数。
+    漢字の踊り字「々」と一の字点（ゝ、ゞ、ヽ、ヾ）の読みを補う。
+    前処理で「々」に置き換わった二の字点も展開し、原表記のまま残った「〻」は記号として扱う。
 
     OpenJTalk の挙動に合わせて、連続する踊り字を処理する。
     踊り字の数に応じて読みを繰り返す：
@@ -1557,7 +1641,7 @@ def process_odori_features(
         Returns:
             bool: 踊り字のみで構成されている場合は True
         """
-        return set(orig) == {"々"}
+        return orig != "" and orig.strip("々") == ""
 
     def is_odoriji(orig: str) -> bool:
         """
@@ -1570,18 +1654,6 @@ def process_odori_features(
             bool: 一の字点のみで構成されている場合は True
         """
         return set(orig) <= {"ゝ", "ゞ", "ヽ", "ヾ"}
-
-    def count_odori(orig: str) -> int:
-        """
-        文字列に含まれる踊り字の数をカウントする。
-
-        Args:
-            orig (str): カウント対象の文字列
-
-        Returns:
-            int: 踊り字の数
-        """
-        return orig.count("々")
 
     def is_kanji_token(token: NJDFeature) -> bool:
         """
@@ -1599,7 +1671,7 @@ def process_odori_features(
             return False
 
         # 原形に漢字が含まれているかを判定
-        return any(0x4E00 <= ord(c) <= 0x9FFF for c in token["orig"])
+        return any(_is_cjk_ideograph(character) for character in token["orig"])
 
     def is_single_kanji_token(token: NJDFeature) -> bool:
         """
@@ -1612,9 +1684,7 @@ def process_odori_features(
             bool: 1文字の漢字で構成されている場合は True
         """
         return (
-            is_kanji_token(token)
-            and len(token["orig"]) == 1
-            and 0x4E00 <= ord(token["orig"][0]) <= 0x9FFF
+            token["pos"] != "記号" and len(token["orig"]) == 1 and _is_cjk_ideograph(token["orig"])
         )
 
     def needs_reanalysis(
@@ -1635,7 +1705,7 @@ def process_odori_features(
         """
 
         # 踊り字が単独（1文字）でない場合は再解析不要
-        if count_odori(odori_feature["orig"]) != 1:
+        if len(odori_feature["orig"]) != 1:
             return False, "", None
 
         # 直前のトークンが漢字を含まない場合は再解析不要
@@ -1646,7 +1716,7 @@ def process_odori_features(
         if len(prev_feature["orig"]) > 1:
             # 直前のトークンの最後の漢字を抽出
             last_char = prev_feature["orig"][-1]
-            if 0x4E00 <= ord(last_char) <= 0x9FFF:
+            if _is_cjk_ideograph(last_char):
                 # 後続のトークンが1文字の漢字の場合は、その漢字も含めて再解析
                 if next_feature is not None and is_single_kanji_token(next_feature):
                     return True, last_char, next_feature["orig"]
@@ -1809,8 +1879,20 @@ def process_odori_features(
             i += 1
             continue
         if is_dancing(njd_features[i]["orig"]):
+            # MeCab が一続きの踊り字を複数の形態素へ分けても、同じ繰り返し単位を使う
+            start = i
+            end = i
+            total_odori = 0
+            while (
+                end < len(njd_features)
+                and is_dancing(njd_features[end]["orig"])
+                and njd_features[end]["is_reading_protected"] is False
+            ):
+                total_odori += len(njd_features[end]["orig"])
+                end += 1
+
             # 単独の踊り字で再解析が必要な場合
-            if i > 0 and jtalk is not None:
+            if total_odori == 1 and i > 0 and jtalk is not None:
                 next_feature = njd_features[i + 1] if i + 1 < len(njd_features) else None
                 # 再解析で後ろの漢字も取り込む場合、保護された語の登録読みを失わせない
                 if next_feature is not None and next_feature["is_reading_protected"] is True:
@@ -1848,18 +1930,6 @@ def process_odori_features(
                         i += 1
                         continue
 
-            # 連続する踊り字トークンを特定
-            start = i
-            end = i
-            total_odori = 0
-            while (
-                end < len(njd_features)
-                and is_dancing(njd_features[end]["orig"])
-                and njd_features[end]["is_reading_protected"] is False
-            ):
-                total_odori += count_odori(njd_features[end]["orig"])
-                end += 1
-
             # 直前トークンが「々」で終わる場合 (既に踊り字展開済み)、
             # 清音ベースで繰り返し周期を検出して展開する
             if i > 0 and njd_features[i - 1]["orig"].endswith("々"):
@@ -1875,22 +1945,22 @@ def process_odori_features(
                         unit_mora = (prev["mora_size"] // len(raw_read_moras)) * period
                         base_acc = prev["acc"]
 
-                        current_feat = njd_features[i]
-                        current_odori = count_odori(current_feat["orig"])
-                        current_feat["read"] = unit_read * current_odori
-                        current_feat["pron"] = unit_pron * current_odori
-                        current_feat["mora_size"] = unit_mora * current_odori
-                        current_feat["acc"] = base_acc
-                        current_feat["chain_flag"] = 1
-                        # 展開後の踊り字を後続の NJD 処理で通常の形態素として扱わせるため、「名詞,一般」へ変更する
-                        if current_feat["pos"] == "記号":
-                            current_feat["pos"] = "名詞"
-                            current_feat["pos_group1"] = "一般"
-                            current_feat["pos_group2"] = "*"
-                            current_feat["pos_group3"] = "*"
-                            current_feat["ctype"] = "*"
-                            current_feat["cform"] = "*"
-                        i += 1
+                        for current_feature in njd_features[start:end]:
+                            current_odori = len(current_feature["orig"])
+                            current_feature["read"] = unit_read * current_odori
+                            current_feature["pron"] = unit_pron * current_odori
+                            current_feature["mora_size"] = unit_mora * current_odori
+                            current_feature["acc"] = base_acc
+                            current_feature["chain_flag"] = 1
+                            # 展開した踊り字は、後続の NJD 処理で通常の形態素として扱う
+                            if current_feature["pos"] == "記号":
+                                current_feature["pos"] = "名詞"
+                                current_feature["pos_group1"] = "一般"
+                                current_feature["pos_group2"] = "*"
+                                current_feature["pos_group3"] = "*"
+                                current_feature["ctype"] = "*"
+                                current_feature["cform"] = "*"
+                        i = end
                         continue
 
             # 直前の漢字トークンを遡行して収集
@@ -1940,9 +2010,8 @@ def process_odori_features(
             base_acc = normal_list[0]["acc"]
 
             # 連続する踊り字トークンを処理
-            processed_odori = 0
             for j in range(start, end):
-                current_odori = count_odori(njd_features[j]["orig"])
+                current_odori = len(njd_features[j]["orig"])
                 if is_single_kanji:
                     # 単一漢字の場合は踊り字の数に応じて繰り返す
                     njd_features[j]["read"] = base_read * current_odori
@@ -1956,8 +2025,6 @@ def process_odori_features(
                 # 踊り字は直前の語の繰り返しなので acc を引き継ぎ、連結させる
                 njd_features[j]["acc"] = base_acc
                 njd_features[j]["chain_flag"] = 1
-
-                processed_odori += current_odori
 
                 # 展開後の踊り字を後続の NJD 処理で通常の形態素として扱わせるため、「名詞,一般」へ変更する
                 if njd_features[j]["pos"] == "記号":

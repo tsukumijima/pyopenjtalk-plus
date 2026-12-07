@@ -16,7 +16,14 @@ from .types import (
     NormalizeMode,
     SurfacePhonemeMapping,
 )
-from .utils import normalize_itaiji, normalize_roman_numerals, normalize_text, split_kana_mora
+from .utils import (
+    is_variation_selector,
+    normalize_itaiji,
+    normalize_kanji_iteration_marks,
+    normalize_roman_numerals,
+    normalize_text,
+    split_kana_mora,
+)
 
 
 # 括弧と引用符は読み上げで間を置かないため、既定では短ポーズを割り当てずに音素なしで保持する
@@ -55,7 +62,7 @@ _DEFAULT_NON_PAUSE_SYMBOLS = frozenset(
     )
 )
 # 踊り字展開 (process_odori_features()) で morph/NJD のずれを検出するための文字集合
-_ODORI_CHARS = frozenset("々ゝゞヽヾ")
+_ODORI_CHARS = frozenset("々〻ゝゞヽヾ")
 # 数字正規化後の NJD ノードと MeCab morph を局所的に対応させるための文字集合
 _DIGIT_MORPH_SURFACES = frozenset("０１２３４５６７８９0123456789")
 # text2mecab() が空文字に置き換えて除去する、前の仮名と結合しない半角の濁点と半濁点
@@ -352,7 +359,7 @@ def make_phoneme_mapping(
             morphs,
             caller_text_spans,
         )
-        return _restore_caller_itaiji_surfaces(ignored_entries, caller_text, normalize_mode)
+        return _restore_caller_surfaces(ignored_entries, caller_text, normalize_mode)
 
     morph_idx = 0
     number_block_end_base_idx = 0
@@ -783,16 +790,18 @@ def make_phoneme_mapping(
             # 結合されて 1 つの NJD feature になる (例: morphs['々','活'] → NJD '生活')
             if has_odori is True:
                 odori_morph_start = morph_idx
-                morph_idx += 1
-                # 結合先 morph の判定: current_surface の末尾と次の morph の surface が一致
-                # 結合先がないケース (例: '学生々' → NJD='生') では追加消費しない
-                if morph_idx < len(morphs):
-                    ahead = morphs[morph_idx]
-                    if ahead["is_ignored"] is not True and current_surface.endswith(
-                        ahead["surface"]
-                    ):
-                        morph_idx += 1
+                morph_idx = _odori_morph_end(morphs, odori_morph_start, current_surface)
                 morph_ranges[-1] = (odori_morph_start, morph_idx)
+                for ignored_morph in morphs[odori_morph_start + 1 : morph_idx - 1]:
+                    # 結合した語が内部空白の範囲も覆うため、空白の sp はゼロ幅にする
+                    _append_aligned(
+                        _sp_entry(
+                            ignored_morph["surface"],
+                            char_span=(0, 0),
+                            is_unknown=ignored_morph["is_unknown"],
+                        ),
+                        (0, 0),
+                    )
 
             else:
                 # ノード数が変わらない通常の surface 変化は対応する morph を1つだけ消費する
@@ -816,7 +825,7 @@ def make_phoneme_mapping(
         caller_text_spans,
         mecab_char_span_overrides,
     )
-    return _restore_caller_itaiji_surfaces(result, caller_text, normalize_mode)
+    return _restore_caller_surfaces(result, caller_text, normalize_mode)
 
 
 def check_caller_char_spans(
@@ -1005,15 +1014,9 @@ def njd_feature_char_spans(
                 if matched_length == len(feature_surface):
                     break
         elif any(character in _ODORI_CHARS for character in morph["surface"]):
-            consumed_morph_count = 1
-            next_morph_index = morph_index + 1
-            while next_morph_index < len(morphs) and morphs[next_morph_index]["is_ignored"] is True:
-                next_morph_index += 1
-            if (
-                next_morph_index < len(morphs)
-                and feature_surface.endswith(morphs[next_morph_index]["surface"]) is True
-            ):
-                consumed_morph_count = next_morph_index - morph_index + 1
+            consumed_morph_count = (
+                _odori_morph_end(morphs, morph_index, feature_surface) - morph_index
+            )
         else:
             consumed_morph_count = 1
 
@@ -1029,6 +1032,29 @@ def njd_feature_char_spans(
         feature_index += 1
 
     return feature_char_spans
+
+
+def _odori_morph_end(morphs: list[MeCabMorph], mark_index: int, surface: str) -> int:
+    """
+    踊り字を展開した NJD の表層に後続の形態素が含まれる場合は、その形態素まで消費する。
+
+    Args:
+        morphs (list[MeCabMorph]): 同じ解析から得た MeCab 形態素列
+        mark_index (int): 踊り字の形態素の位置
+        surface (str): 踊り字を展開した NJD の表層
+
+    Returns:
+        int: 消費する MeCab 形態素の半開区間の終端
+    """
+
+    next_index = mark_index + 1
+    while next_index < len(morphs) and morphs[next_index]["is_ignored"] is True:
+        next_index += 1
+    if next_index < len(morphs):
+        next_surface = morphs[next_index]["surface"]
+        if len(next_surface) < len(surface) and surface.endswith(next_surface):
+            return next_index + 1
+    return mark_index + 1
 
 
 def build_caller_text_spans_by_mecab_character(
@@ -1052,8 +1078,8 @@ def build_caller_text_spans_by_mecab_character(
     """
 
     source_spans: list[tuple[int, int]] = []
-    # 素の入力と、異体字を通用字に変えてローマ数字を算用数字に変えた入力の2通りを MeCab 側の文字列と照合する
-    mecab_text_by_source_chunk: dict[str, tuple[str, str]] = {}
+    # 辞書との照合で置き換える文字が決まるため、元の表記と各置き換えの組み合わせを照合する
+    mecab_text_by_source_chunk: dict[tuple[str, str], tuple[str, ...]] = {}
     source_start = 0
     mecab_start = 0
     while source_start < len(reference_text):
@@ -1064,9 +1090,8 @@ def build_caller_text_spans_by_mecab_character(
             len(reference_text),
         )
         # セレクターは直前の文字と一緒に正規化し、結合先がある場合だけ取り除く C 側とそろえる
-        while maximum_source_end < len(reference_text) and (
-            "\ufe00" <= reference_text[maximum_source_end] <= "\ufe0f"
-            or "\U000e0100" <= reference_text[maximum_source_end] <= "\U000e01ef"
+        while maximum_source_end < len(reference_text) and is_variation_selector(
+            reference_text[maximum_source_end]
         ):
             maximum_source_end += 1
         for source_end in range(source_start + 1, maximum_source_end + 1):
@@ -1077,28 +1102,47 @@ def build_caller_text_spans_by_mecab_character(
                 or reference_text[selector_start] == "\x7f"
             ):
                 selector_start += 1
-            if selector_start < len(reference_text) and (
-                "\ufe00" <= reference_text[selector_start] <= "\ufe0f"
-                or "\U000e0100" <= reference_text[selector_start] <= "\U000e01ef"
+            if selector_start < len(reference_text) and is_variation_selector(
+                reference_text[selector_start]
             ):
                 continue
             source_chunk = reference_text[source_start:source_end]
-            candidate_text_pair = mecab_text_by_source_chunk.get(source_chunk)
-            if candidate_text_pair is None:
-                normalized_chunk = normalize_text(source_chunk, normalize_mode)
-                candidate_text_pair = (
-                    inference_jtalk.normalize_for_mecab(normalized_chunk),
-                    inference_jtalk.normalize_for_mecab(
-                        normalize_roman_numerals(normalize_itaiji(normalized_chunk))
-                    ),
+            previous_character = ""
+            if source_chunk.startswith("〻"):
+                previous_character = _previous_iteration_base_character(
+                    reference_text, source_start, normalize_mode
                 )
-                mecab_text_by_source_chunk[source_chunk] = candidate_text_pair
+            cache_key = (source_chunk, previous_character)
+            candidate_texts = mecab_text_by_source_chunk.get(cache_key)
+            if candidate_texts is None:
+                normalized_chunk = normalize_text(source_chunk, normalize_mode)
+                horizontal_chunk = normalize_kanji_iteration_marks(
+                    normalized_chunk, previous_character=previous_character
+                )
+                source_candidates = dict.fromkeys(
+                    (
+                        normalized_chunk,
+                        horizontal_chunk,
+                        normalize_itaiji(normalized_chunk),
+                        normalize_itaiji(horizontal_chunk),
+                    )
+                )
+                candidates_with_roman_numerals = (
+                    normalize_roman_numerals(candidate) for candidate in source_candidates
+                )
+                candidate_texts = tuple(
+                    inference_jtalk.normalize_for_mecab(candidate)
+                    for candidate in dict.fromkeys(
+                        (*source_candidates, *candidates_with_roman_numerals)
+                    )
+                )
+                mecab_text_by_source_chunk[cache_key] = candidate_texts
 
             # 制御文字など、正規化時に消える文字列は対応する MeCab 文字を持たない
-            if candidate_text_pair[0] == "":
+            if candidate_texts[0] == "":
                 matched_end = source_end
                 break
-            for candidate_text in dict.fromkeys(candidate_text_pair):
+            for candidate_text in dict.fromkeys(candidate_texts):
                 if mecab_text.startswith(candidate_text, mecab_start) is True:
                     matched_end = source_end
                     matched_text = candidate_text
@@ -1119,6 +1163,28 @@ def build_caller_text_spans_by_mecab_character(
     if mecab_start != len(mecab_text):
         raise ValueError("caller text normalization does not cover MeCab text")
     return source_spans
+
+
+def _previous_iteration_base_character(text: str, index: int, normalize_mode: NormalizeMode) -> str:
+    """
+    照合する範囲が二の字点「〻」で始まるとき、先行する二の字点と異体字セレクターを飛ばして直前の文字を返す。
+    「代〻〻」の末尾だけを照合する場合も、先行する二の字点の前にある「代」を使って判定できる。
+
+    Args:
+        text (str): 正規化前の入力文
+        index (int): 入力文で照合する範囲の開始位置
+        normalize_mode (NormalizeMode): 入力文に適用した Unicode 正規化方式
+
+    Returns:
+        str: 二の字点の直前にある文字 (先頭までさかのぼっても見つからない場合は空文字列)
+    """
+
+    for cursor in range(index - 1, -1, -1):
+        normalized = normalize_text(text[cursor], normalize_mode)
+        for character in reversed(normalized):
+            if character != "〻" and is_variation_selector(character) is False:
+                return character
+    return ""
 
 
 def _is_njd_number_feature(feature: NJDFeature) -> bool:
@@ -1378,13 +1444,13 @@ def _project_char_span(
     return (source_spans[char_start][0], source_spans[char_end - 1][1])
 
 
-def _restore_caller_itaiji_surfaces(
+def _restore_caller_surfaces(
     entries: list[SurfacePhonemeMapping],
     caller_text: str | None,
     normalize_mode: NormalizeMode,
 ) -> list[SurfacePhonemeMapping]:
     """
-    異体字を通用字に変えて解析した形態素の表層を、同じ文字位置にある呼び出し元の異体字へ戻す。
+    異体字や二の字点を置き換えて解析した形態素の表層を、同じ文字位置にある呼び出し元の表記へ戻す。
 
     Args:
         entries (list[SurfacePhonemeMapping]): char_span を付与した mapping
@@ -1403,11 +1469,33 @@ def _restore_caller_itaiji_surfaces(
             continue
         source_surface = caller_text[char_start:char_end]
         normalized_source_surface = normalize_text(source_surface, normalize_mode)
-        itaiji_normalized_surface = normalize_itaiji(normalized_source_surface)
-        if (
-            itaiji_normalized_surface != normalized_source_surface
-            and itaiji_normalized_surface == entry["surface"]
-        ):
+        # 二の字点と繰り返される漢字は、形態素解析で消えた異体字セレクターも含めて元の表記へ戻す
+        if "〻" in source_surface or caller_text.startswith("〻", char_end):
+            characters_without_selectors: list[str] = []
+            for character in normalized_source_surface:
+                if is_variation_selector(character) is False:
+                    characters_without_selectors.append(character)
+            without_selectors = "".join(characters_without_selectors)
+            if (
+                entry["surface"] == without_selectors
+                and without_selectors != normalized_source_surface
+            ):
+                entry["surface"] = source_surface
+                continue
+            normalized_source_surface = without_selectors
+        if entry["surface"] == normalized_source_surface:
+            continue
+        previous_character = ""
+        if source_surface.startswith("〻"):
+            previous_character = _previous_iteration_base_character(
+                caller_text, char_start, normalize_mode
+            )
+        iteration_normalized = normalize_kanji_iteration_marks(
+            normalized_source_surface, previous_character=previous_character
+        )
+        itaiji_normalized = normalize_itaiji(normalized_source_surface)
+        both_normalized = normalize_itaiji(iteration_normalized)
+        if entry["surface"] in (iteration_normalized, itaiji_normalized, both_normalized):
             entry["surface"] = source_surface
     return entries
 

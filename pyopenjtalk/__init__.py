@@ -56,6 +56,7 @@ from .utils import (
     modify_kanji_yomi,
     modify_old_province_yomi,
     normalize_iu,
+    normalize_kanji_iteration_marks,
     normalize_roman_numerals,
     normalize_text,
     normalize_unknown_itaiji,
@@ -1196,6 +1197,7 @@ def run_frontend(
     text = normalize_text(text, normalize_mode)
     with _resolve_jtalk(jtalk=jtalk) as inference_jtalk:
         if use_vanilla is False:
+            text = normalize_kanji_iteration_marks(text, inference_jtalk=inference_jtalk)
             # 辞書で読めない異体字だけを通用字へ置き換え、辞書で読める旧字体に固有の読みは残す
             text = normalize_unknown_itaiji(text, inference_jtalk=inference_jtalk)
             # 「Ⅰ章」「Ⅱ日」のローマ数字を算用数字へ置き換え、助数詞の音便と和語の読みを算用数字と同じにする
@@ -1329,6 +1331,7 @@ def run_frontend_detailed(
     text = normalize_text(text, normalize_mode)
     with _resolve_jtalk(jtalk=jtalk) as inference_jtalk:
         if use_vanilla is False:
+            text = normalize_kanji_iteration_marks(text, inference_jtalk=inference_jtalk)
             # 辞書で読めない異体字だけを通用字へ置き換え、辞書で読める旧字体に固有の読みは残す
             text = normalize_unknown_itaiji(text, inference_jtalk=inference_jtalk)
             # 「Ⅰ章」「Ⅱ日」のローマ数字を算用数字へ置き換え、助数詞の音便と和語の読みを算用数字と同じにする
