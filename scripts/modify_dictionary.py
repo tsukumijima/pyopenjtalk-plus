@@ -59,6 +59,7 @@ from dictionary_school_name_entries import SCHOOL_NAME_ENTRIES
 SCRIPT_DIR = Path(__file__).resolve().parent
 DICT_PATH = SCRIPT_DIR.parent / "pyopenjtalk" / "dictionary" / "naist-jdic.csv"
 UNIDIC_CSJ_PATH = SCRIPT_DIR.parent / "pyopenjtalk" / "dictionary" / "unidic-csj.csv"
+HETERONYMS_PATH = SCRIPT_DIR.parent / "pyopenjtalk" / "dictionary" / "heteronyms.csv"
 RARE_SYLLABLES_PATH = SCRIPT_DIR.parent / "pyopenjtalk" / "dictionary" / "rare_syllables.csv"
 
 # 漢数字のみの surface を持つ人名 (文脈ID: 1350/1351) は cost=10000 で死にエントリ化する (951e5b2)
@@ -68,6 +69,9 @@ KANJI_NUMERIC_NAME_SURFACE_RE = re.compile(r"^[〇零一二三四五六七八九
 KANJI_NUMERIC_NAME_COST = 10000
 KATAKANA_COMMON_NOUN_COST_MAX = 8359
 KATAKANA_SURFACE_RE = re.compile(r"^[ァ-ヴーヽヾ]+$")
+# unidic-csj.csv の高コスト漢字語に対する上限コスト調整で使う表層文字種の判定パターン
+UNIDIC_KANJI_WORD_HAS_KANJI_RE = re.compile(r"[一-龥]")
+UNIDIC_KANJI_WORD_JAPANESE_SURFACE_RE = re.compile(r"^[一-龥々ヶヵ〆ぁ-んァ-ヴー]+$")
 # 自立の動詞と同じ表層・原形で、読みの先頭だけを濁らせた非自立の動詞の行 (「飼っ」の「ガッ」、「生え」の「バエ」など) は、補助動詞と同じ文脈 ID を持つ
 # そのため「ペットとして飼っている」「雑草として生えた」のように、接続助詞「て」「で」の直後で自立の行より優先されて連濁形で読まれる
 # 連濁形は「抜き去る」の「ザル」や「擦り減る」の「ベル」のように複合動詞の後ろ半分でも誤りになることが多いので、まとめてコストを上げる
@@ -2757,6 +2761,51 @@ UNIDIC_COMPOUND_COST_ADJUSTMENTS: dict[tuple[str, str, str], int] = {
     # 数詞と未知語の分割より、「一クセ」の「ヒトクセ」を優先する
     ("一クセ", "1345", "ヒトクセ"): 10200,
 }
+
+# unidic-csj.csv の高コスト漢字語に対する上限コスト調整から除外する (表層, 左文脈 ID, 読み)
+# コストを下げると一般的な読みの上書きや複合語の境界破壊が発生してしまう語だけを明示的に除外する
+UNIDIC_KANJI_WORD_COST_CAP_EXCLUDED_KEYS: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        # ===== ↓ 2026/12/17 追加 ↓ =====
+        # 既存の回帰テストで一般的な分割や読みを保つことが確定している語
+        ("ひと揃い", "1345", "ヒトゾロイ"),
+        ("倭館", "1345", "ウエガン"),
+        ("武昌", "1353", "ブショウ"),
+        ("白飯", "1345", "ハクハン"),
+        ("申年", "1345", "サルドシ"),
+        # 現代で一般的な読み（「オウシ」「タマゴガタ」「コナジョー」「ダイナリ」「ガケシタ」「ドーシ」「シマジン」など）を上書きする異読・希少読み
+        ("雄牛", "1345", "オスウシ"),
+        ("内経", "1345", "ナイキョウ"),
+        ("卵形", "1345", "ランケイ"),
+        ("粉状", "1345", "フンジョウ"),
+        ("大なり", "1345", "オオナリ"),
+        ("崖下", "1345", "ガイカ"),
+        ("道師", "1345", "ミチノシ"),
+        ("島人", "1345", "トウジン"),
+        # 複合語や文節の境界を跨いで前後の読みを壊してしまう短い語・交ぜ書き語
+        ("甲骨", "1345", "コウコツ"),  # 「肩甲骨」が「肩」+「甲骨」へ割れるのを防ぐ
+        ("間数", "1345", "マカズ"),  # 「間数十」などが「マカズ」へ吸収されるのを防ぐ
+        ("字名", "1345", "アザメイ"),  # 「1字名」「漢字名」が「アザメー」へ割れるのを防ぐ
+        ("新日", "1345", "シンニチ"),  # 「新日国」などの複合語境界を保つ
+        ("日のめ", "1345", "ヒノメ"),  # 「日のめぐり」が「日のめ」+「ぐり」へ割れるのを防ぐ
+        ("金集め", "1345", "カネアツメ"),  # 「寄付金集め」が「寄付」+「金集め」へ割れるのを防ぐ
+        ("日繰り", "1345", "ヒグリ"),  # 「1日繰り上がった」が「日繰り」へ吸収されるのを防ぐ
+        ("英露", "1345", "エイロ"),  # 人名や複合語内の「英」+「露」の分割を壊さない
+        ("分出", "1343", "ブンシュツ"),  # 「〜分出し始めた」が「ブンシュツ」へ吸収されるのを防ぐ
+        ("症患", "1345", "ショウカン"),  # 「痴呆症患者」が「症患」+「者」へ割れるのを防ぐ
+        ("残日", "1345", "ザンジツ"),  # 「残日数」が「残日」+「数」へ割れるのを防ぐ
+        ("人狩り", "1345", "ヒトガリ"),  # 「外国人狩り」が「外国」+「人狩り」へ割れるのを防ぐ
+        ("黒女", "1345", "クロオンナ"),  # 「腹黒女」が「腹」+「黒女」へ割れるのを防ぐ
+        ("雪気", "1345", "ユキゲ"),  # 「雪気をつけて」が「ユキゲ」へ吸収されるのを防ぐ
+        ("側ら", "1375", "カタワラ"),  # 「横っ側らへん」が「カタワラ」と誤読されるのを防ぐ
+        ("着姿", "1345", "キスガタ"),  # 「体操着姿」が連濁を失い「体操」+「着姿」へ割れるのを防ぐ
+        ("家屋敷", "1345", "イエヤシキ"),  # 「武家屋敷」が「武」+「家屋敷」へ割れるのを防ぐ
+        ("汗かき", "1347", "アセカキ"),  # 「大汗かきながら」が「ダイアセカキ」と誤読されるのを防ぐ
+        ("田荘", "1345", "タドコロ"),  # 「旧竹田荘」が「竹」+「田荘」へ割れるのを防ぐ
+        ("間期", "1345", "カンキ"),  # 「今中間期」が「中」+「間期」へ割れるのを防ぐ
+        ("橋際", "1345", "ハシギワ"),  # 「一石橋際」が「一石」+「橋際」へ割れるのを防ぐ
+    }
+)
 
 # unidic-csj.csv の既存エントリの原形・読み・発音・アクセントの修正
 UNIDIC_FIELD_FIXES: dict[tuple[str, str, str], dict[int, str]] = {
@@ -5533,6 +5582,81 @@ def _limit_katakana_common_noun_cost(rows: list[list[str]]) -> int:
     return cost_adjustment_count
 
 
+def _limit_unidic_kanji_word_cost(
+    rows: list[list[str]],
+    naist_surfaces: set[str],
+    heteronym_surfaces: set[str],
+    excluded_keys: frozenset[tuple[str, str, str]],
+) -> int:
+    """
+    unidic-csj.csv で高コスト帯にある漢字語のコストを、品詞と文字長ごとの上限へ揃える。
+    元のコストが上限以下の行と極端な高コスト帯 (12000 以上) の行は変更しないため、何度実行しても同じ結果を保つ (冪等である)。
+
+    Args:
+        rows (list[list[str]]): 調整対象の unidic-csj.csv 全行
+        naist_surfaces (set[str]): naist-jdic.csv に既に存在する表層の集合
+        heteronym_surfaces (set[str]): heteronyms.csv に存在する同形異音語表層の集合
+        excluded_keys (frozenset[tuple[str, str, str]]): 上限調整から除外する (表層, 左文脈 ID, 読み) の集合
+
+    Returns:
+        int: コストを更新した行数
+    """
+
+    # 12000 以上の帯には UniDic 側で強いペナルティが付いた希少な異読や古語が集中するため対象外とする
+    cost_source_max = 12000
+    # (品詞, 品詞細分類1) -> (最小文字長, 2文字上限, 3文字上限, 4文字以上上限)
+    # 動詞自立は複合動詞や漢語サ変の誤分割を招きやすいため対象に含めない
+    # 固有名詞は2文字語が一般語と衝突しやすいため3文字以上のみを対象とする
+    cost_caps_by_pos: dict[tuple[str, str], tuple[int, int | None, int | None, int]] = {
+        ("名詞", "一般"): (2, 8000, 7200, 6600),
+        ("名詞", "サ変接続"): (2, 7400, 6800, 6400),
+        ("名詞", "形容動詞語幹"): (2, 7400, 6800, 6400),
+        ("名詞", "副詞可能"): (2, 8000, 7200, 6600),
+        ("形容詞", "自立"): (2, 6000, 5400, 5400),
+        ("名詞", "固有名詞"): (3, None, 8400, 7800),
+    }
+
+    cost_adjustment_count = 0
+    for row in rows:
+        surface = row[0]
+        key = _surface_context_read_key(row)
+        if key in excluded_keys:
+            continue
+        if surface in naist_surfaces or surface in heteronym_surfaces:
+            continue
+        # 純カタカナは既存のカタカナ一般名詞上限調整へ委ね、英字や括弧を含む表層も誤吸収を防ぐため除外する
+        if UNIDIC_KANJI_WORD_HAS_KANJI_RE.search(surface) is None:
+            continue
+        if UNIDIC_KANJI_WORD_JAPANESE_SURFACE_RE.fullmatch(surface) is None:
+            continue
+        # 漢数字のみで構成される固有名詞が通常の数詞列より優先されてしまわないよう除外する
+        if row[5] == "固有名詞" and KANJI_NUMERIC_NAME_SURFACE_RE.fullmatch(surface) is not None:
+            continue
+
+        orig_cost = int(row[3])
+        if orig_cost >= cost_source_max:
+            continue
+        cap_spec = cost_caps_by_pos.get((row[4], row[5]))
+        if cap_spec is None:
+            continue
+        min_length, cap_len2, cap_len3, cap_len4_plus = cap_spec
+        surface_length = len(surface)
+        if surface_length < min_length:
+            continue
+        if surface_length == 2:
+            assert cap_len2 is not None
+            cap_cost = cap_len2
+        elif surface_length == 3:
+            cap_cost = cap_len3 if cap_len3 is not None else cap_len4_plus
+        else:
+            cap_cost = cap_len4_plus
+
+        if orig_cost > cap_cost:
+            row[3] = str(cap_cost)
+            cost_adjustment_count += 1
+    return cost_adjustment_count
+
+
 def _raise_rendaku_non_independent_verb_cost(rows: list[list[str]]) -> int:
     """自立の動詞の読みの先頭を濁らせただけの非自立の動詞の行のコストを上げる。"""
 
@@ -5813,9 +5937,32 @@ def modify_dictionary() -> None:
 
     print(f"Wrote {len(rows)} entries to {DICT_PATH.name}")
 
+    if HETERONYMS_PATH.exists():
+        with open(HETERONYMS_PATH, encoding="utf-8", newline="") as f:
+            heteronym_surfaces = {row[0] for row in csv.reader(f) if len(row) > 0}
+    else:
+        heteronym_surfaces = set()
+    naist_surfaces = {row[0] for row in rows if len(row) > 0}
+    unidic_manual_cost_keys = {
+        (surface, context_id, _normalize_key_field(read))
+        for surface, context_id, read in (
+            *UNIDIC_DEATH_NI_COST_ADJUSTMENTS.keys(),
+            *UNIDIC_COMPOUND_COST_ADJUSTMENTS.keys(),
+        )
+    }
+    unidic_kanji_cap_excluded_keys = frozenset(
+        UNIDIC_KANJI_WORD_COST_CAP_EXCLUDED_KEYS | unidic_manual_cost_keys
+    )
+
     with open(UNIDIC_CSJ_PATH, encoding="utf-8", newline="") as f:
         unidic_rows = list(csv.reader(f))
     unidic_katakana_cost_adjustment_count = _limit_katakana_common_noun_cost(unidic_rows)
+    unidic_kanji_word_cost_adjustment_count = _limit_unidic_kanji_word_cost(
+        unidic_rows,
+        naist_surfaces=naist_surfaces,
+        heteronym_surfaces=heteronym_surfaces,
+        excluded_keys=unidic_kanji_cap_excluded_keys,
+    )
     unidic_death_ni_cost_adjustment_count = 0
     # 同じ読みを持つ動詞活用形へ波及させず、表記と文脈 ID が一致する候補だけを優先する
     for row in unidic_rows:
@@ -5878,6 +6025,10 @@ def modify_dictionary() -> None:
 
     print(
         f"Applied {unidic_katakana_cost_adjustment_count} KATAKANA common noun cost adjustments "
+        f"to {UNIDIC_CSJ_PATH.name}"
+    )
+    print(
+        f"Applied {unidic_kanji_word_cost_adjustment_count} kanji word cost cap adjustments "
         f"to {UNIDIC_CSJ_PATH.name}"
     )
     print(

@@ -1148,6 +1148,188 @@ def test_unidic_katakana_common_noun_costs_keep_lower_cost_split_paths(
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("撥水生地", "ハッスイキジ"),
+        ("玉鋼を重ねて打つ", "タマハガネヲカサネテウツ"),
+        ("崖の頂部に手が届いた", "ガケノチョーブニテガトドイタ"),
+        ("林木育種の推進", "リンボクイクシュノスイシン"),
+        ("少年院出院者", "ショーネンインシュツインシャ"),
+        ("捕邪飛で三者凡退に抑えた", "ホジャヒデサンシャボンタイニオサエタ"),
+        ("古都の紅葉寺を巡る", "コトノモミジデラヲメグル"),
+        ("わらび粉久寿もち", "ワラビコクズモチ"),
+    ],
+)
+def test_unidic_kanji_word_cost_caps_rescue_split_losing_words(
+    text: str,
+    expected: str,
+) -> None:
+    """
+    unidic-csj.csv で高コストのため意図せず分割されてしまっていた漢字語が、
+    品詞・文字長別の上限コスト調整によって「ハッスイキジ」「タマハガネ」「チョーブ」など辞書登録どおりの正しい読みで解析されることを確認する。
+    """
+
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("後方から肩甲骨の間を叩く", "コーホーカラケンコーコツノアイダヲタタク"),
+        ("若い雄牛が捧げられる", "ワカイオウシガササゲラレル"),
+        ("木々の間数十センチを進む", "キギノアイダスージュッセンチヲススム"),
+        ("１字名には仮数を加える", "イチジメーニワカスーヲクワエル"),
+        ("寄付金集めに便乗する", "キフキンアツメニビンジョースル"),
+        ("日本でも大なり小なり同じだ", "ニホンデモダイナリショーナリオナジダ"),
+        ("痴呆症患者との対話", "チホーショーカンジャトノタイワ"),
+        ("体操着姿をじっと見る", "タイソーギスガタヲジットミル"),
+        ("旧竹田荘と武家屋敷", "キュータケダソートブケヤシキ"),
+        ("一石橋際から供物を流す", "イッセキバシギワカラクモツヲナガス"),
+    ],
+)
+def test_unidic_kanji_word_cost_cap_exclusions_prevent_boundary_and_reading_regressions(
+    text: str,
+    expected: str,
+) -> None:
+    """
+    unidic-csj.csv のコスト上限調整から除外した異読や短い表層のエントリが一般的な読みや複合語の境界を壊さず、
+    「ケンコーコツ」「オウシ」「キフキンアツメ」「チホーショーカンジャ」などの正しい読みが維持されることを確認する。
+    """
+
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+
+
+def test_limit_unidic_kanji_word_cost_is_idempotent() -> None:
+    """
+    modify_dictionary.py の _limit_unidic_kanji_word_cost() が、2回目の実行では1行も書き換えず冪等であることと、
+    元コスト 12000 以上の希少な異読、除外キー、naist-jdic.csv や heteronyms.csv と重複する表層を変更しないことを確認する。
+    """
+
+    import importlib.util
+
+    scripts_dir = Path(__file__).resolve().parents[1] / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    spec = importlib.util.spec_from_file_location(
+        "modify_dictionary_under_test",
+        scripts_dir / "modify_dictionary.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    sample_rows = [
+        # 上限対象 (3文字名詞一般: 11779 -> 7200)
+        [
+            "玉鋼刀",
+            "1345",
+            "1345",
+            "11779",
+            "名詞",
+            "一般",
+            "*",
+            "*",
+            "*",
+            "*",
+            "玉鋼刀",
+            "タマハガネトウ",
+            "タマハガネトー",
+            "0/6",
+            "C2",
+        ],
+        # 12000 以上の希少な異読は変更しない
+        [
+            "港区",
+            "1345",
+            "1345",
+            "14746",
+            "名詞",
+            "一般",
+            "*",
+            "*",
+            "*",
+            "*",
+            "港区",
+            "コウク",
+            "コーク",
+            "1/3",
+            "C1",
+        ],
+        # 除外キーは変更しない
+        [
+            "間数",
+            "1345",
+            "1345",
+            "11369",
+            "名詞",
+            "一般",
+            "*",
+            "*",
+            "*",
+            "*",
+            "間数",
+            "マカズ",
+            "マカズ",
+            "0/3",
+            "C2",
+        ],
+        # naist-jdic.csv と同表層の行は変更しない
+        [
+            "重複語",
+            "1345",
+            "1345",
+            "11340",
+            "名詞",
+            "一般",
+            "*",
+            "*",
+            "*",
+            "*",
+            "重複語",
+            "チョウフクゴ",
+            "チョーフクゴ",
+            "0/5",
+            "C2",
+        ],
+        # heteronyms.csv と同表層の行は変更しない
+        [
+            "同形語",
+            "1345",
+            "1345",
+            "11340",
+            "名詞",
+            "一般",
+            "*",
+            "*",
+            "*",
+            "*",
+            "同形語",
+            "ドウケイゴ",
+            "ドーケーゴ",
+            "0/4",
+            "C2",
+        ],
+    ]
+
+    first_count = module._limit_unidic_kanji_word_cost(
+        sample_rows,
+        naist_surfaces={"重複語"},
+        heteronym_surfaces={"同形語"},
+        excluded_keys=module.UNIDIC_KANJI_WORD_COST_CAP_EXCLUDED_KEYS,
+    )
+    second_count = module._limit_unidic_kanji_word_cost(
+        sample_rows,
+        naist_surfaces={"重複語"},
+        heteronym_surfaces={"同形語"},
+        excluded_keys=module.UNIDIC_KANJI_WORD_COST_CAP_EXCLUDED_KEYS,
+    )
+
+    assert first_count == 1
+    assert second_count == 0
+    assert [row[3] for row in sample_rows] == ["7200", "14746", "11369", "11340", "11340"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
         ("乾死にした", "ヒジニシタ"),
         ("干死にした", "ヒジニシタ"),
         ("早死にした", "ハヤジニシタ"),

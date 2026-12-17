@@ -1866,7 +1866,7 @@ _READING_CASES: tuple[_ReadingCase, ...] = (
     ),
     _ReadingCase(
         text="この池には主と呼ばれる大きな鯉が住んでいて、釣り人の間では昔から有名だ。",
-        expected_kana="コノイケニワシュトヨバレルオーキナコイガスンデイテ、ツリジンノアイダデワムカシカラユーメーダ。",
+        expected_kana="コノイケニワシュトヨバレルオーキナコイガスンデイテ、ツリビトノアイダデワムカシカラユーメーダ。",
         targets=(
             # TODO: 本来は「ヌシ」だが現状「シュ」が選ばれてしまう
             # _TargetExpectation(
@@ -3076,7 +3076,7 @@ _READING_CASES: tuple[_ReadingCase, ...] = (
     ),
     _ReadingCase(
         text="大鉦鼓は、御遊または宮中の盛儀における舞楽で庭上で用いられ、大太鼓とならんで置かれる。",
-        expected_kana="ダイショーコワ、ギョユーマタワキューチューノセーギニオケルブガクデニワジョーデモチイラレ、ダダイコトナランデオカレル。",
+        expected_kana="ダイショーコワ、ギョユーマタワキューチューノセーギニオケルブガクデテージョーデモチイラレ、ダダイコトナランデオカレル。",
         targets=(
             _TargetExpectation(
                 surface="大太鼓",
@@ -4393,7 +4393,7 @@ _READING_CASES: tuple[_ReadingCase, ...] = (
         targets=(
             _TargetExpectation(
                 surface="木目",
-                expected_pronunciation="キメ",
+                expected_outcome="no_exact_morph_range",
             ),
         ),
     ),
@@ -5588,7 +5588,7 @@ _READING_CASES: tuple[_ReadingCase, ...] = (
     ),
     _ReadingCase(
         text="古より続く技術の粋を集めて鍛刀した傑作だ。",
-        expected_kana="イニシエヨリツズクギジュツノスイヲアツメテキタエトーシタケッサクダ。",
+        expected_kana="イニシエヨリツズクギジュツノスイヲアツメテタントーシタケッサクダ。",
         targets=(
             _TargetExpectation(
                 surface="粋",
@@ -5963,11 +5963,11 @@ _READING_CASES: tuple[_ReadingCase, ...] = (
     ),
     _ReadingCase(
         text="ただし自転車はあきらめ、久々に車での釣行です。",
-        expected_kana="タダシジテンシャワアキラメ、ヒサビサニクルマデノツリコーデス。",
+        expected_kana="タダシジテンシャワアキラメ、ヒサビサニクルマデノチョーコーデス。",
         targets=(
             _TargetExpectation(
                 surface="行",
-                expected_pronunciation="コー",
+                expected_outcome="no_exact_morph_range",
             ),
         ),
     ),
@@ -6995,11 +6995,11 @@ _READING_CASES: tuple[_ReadingCase, ...] = (
     ),
     _ReadingCase(
         text="左目付近に泣き黒子がある。",
-        expected_kana="ヒダリメフキンニナキホクロガアル。",
+        expected_kana="ヒダリメフキンニナキボクロガアル。",
         targets=(
             _TargetExpectation(
                 surface="黒子",
-                expected_pronunciation="ホクロ",
+                expected_outcome="no_exact_morph_range",
             ),
         ),
     ),
@@ -7980,7 +7980,7 @@ def test_minute_heteronyms_and_taichu_remain_available_to_tsqyomi(
     ("text", "expected_selected_kana", "expected_postprocessed_kana"),
     (
         ("駆け込み寺", "カケコミテラ", "カケコミデラ"),
-        ("田舎寺", "イナカテラ", "イナカデラ"),
+        ("だるま寺", "ダルマテラ", "ダルマデラ"),
         ("先生方", "センセーカタ", "センセーガタ"),
         # tsqyomi は「あなた方」の「方」を非自立の「ホウ」の行に差し替えるが、敬称・複数の前接語の後なので「ガタ」に戻す
         ("あなた方も我慢する", "アナタホーモガマンスル", "アナタガタモガマンスル"),

@@ -336,6 +336,11 @@ v0.4.1-post8 以降の `naist-jdic.csv` に対する修正は、すべて `scrip
 `scripts/modify_dictionary.py` への修正は、新規エントリの追加、読みの修正、コスト調整などの変更種別ごとに整然と統合する。  
 すでに凍結された過去の削除台帳は末尾にそのまま保ち、後から新しい修正を混入させてはならない。
 
+`unidic-csj.csv` は UniDic-CSJ 2.2.0 からの変換時に一般名詞・サ変接続・形容動詞語幹などのコストが `naist-jdic.csv` より大幅に高い値となっており、漢字複合語ではなく分割経路が優先されて誤読される原因になっていた。  
+そのため、`scripts/modify_dictionary.py` の `_limit_unidic_kanji_word_cost()` では、品詞・文字長別の上限コスト以下に冪等性を保って制限している。  
+対象は元のコストが `12000` 未満（`12000` 以上に集中する希少な異読・古語を除外）かつ `naist-jdic.csv`・`heteronyms.csv` と重複せず、漢字を含む日本語の表層形に限定した。  
+一般的な読みを上書きしたり複合語の境界を破壊したりする語は `UNIDIC_KANJI_WORD_COST_CAP_EXCLUDED_KEYS` に登録して除外し、既存の個別コスト調整 (`UNIDIC_COMPOUND_COST_ADJUSTMENTS` など) も上限調整の後に適用して優先させる。
+
 ## 公開 API の設計方針
 
 pyopenjtalk-plus は、**日本語の音声合成および音素変換の精度向上を最優先**とするフォークである。  

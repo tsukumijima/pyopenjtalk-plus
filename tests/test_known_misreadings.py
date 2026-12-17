@@ -255,11 +255,6 @@ def test_known_latin_and_symbols(
                 "シュトー",
                 "シュトウ",
             ),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="文脈で決まる読み",
-            ),
             id="contextual_readings-21",
         ),
         # 滝と間歇泉に並ぶ地形の「山」を「ヤマ」と読む
@@ -688,11 +683,6 @@ def test_known_latin_and_symbols(
             (
                 "マンショー",
                 "マンショウ",
-            ),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="文脈で決まる読み；日本歯科衛生士会「全身管理のための知識」（満床 まんしょう） https://www.jdha.or.jp/pdf/outline/zenshinkanri.pdf",
             ),
             id="contextual_readings-269",
         ),
@@ -1325,11 +1315,6 @@ def test_known_proper_names(
         pytest.param(
             "籠手（こて）手甲（てっこう）",
             ("コテ（コテ）",),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="辞書にない語・辞書の読みの誤り",
-            ),
             id="dictionary_readings-81",
         ),
         # 資金を事前に渡す制度の「前渡」を「マエワタシ」と読む
@@ -1437,22 +1422,12 @@ def test_known_proper_names(
         pytest.param(
             "上掛けが彼女の腰まで",
             ("ウワガケ",),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="辞書にない語・辞書の読みの誤り",
-            ),
             id="dictionary_readings-136",
         ),
         # 見直しを行う期間の「見直」を「ミナオシ」と読む
         pytest.param(
             "見直期間等",
             ("ミナオシ",),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="辞書にない語・辞書の読みの誤り",
-            ),
             id="dictionary_readings-146",
         ),
         # 利用者からの意思表示の「申出」を「モーシデ」と読む
@@ -1479,22 +1454,12 @@ def test_known_proper_names(
         pytest.param(
             "扁平母斑と",
             ("ボハン",),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="辞書にない語・辞書の読みの誤り",
-            ),
             id="dictionary_readings-178",
         ),
         # 伊藤母斑の病名にある「母斑」を「ボハン」と読む
         pytest.param(
             "伊藤母斑と",
             ("ボハン",),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="辞書にない語・辞書の読みの誤り",
-            ),
             id="dictionary_readings-179",
         ),
         # 飲み終えた容器を指す「厄介者」を「ヤッカイモノ」と読む
@@ -1593,11 +1558,6 @@ def test_known_proper_names(
         pytest.param(
             "唇弁の内側に",
             ("シンベン",),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="辞書にない語・辞書の読みの誤り",
-            ),
             id="dictionary_readings-267",
         ),
         # 血液の流出先「内頸静脈」の「内」を「ナイ」と読む
@@ -1747,11 +1707,6 @@ def test_known_numbers_and_counters(
             (
                 "ミズバナ",
                 "ミズッパナ",
-            ),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="連濁と音便",
             ),
             id="rendaku_and_contractions-28",
         ),
