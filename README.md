@@ -11,7 +11,7 @@ pyopenjtalk-plus は、各フォークでの改善を一つのコードベース
 - **パッケージ名を `pyopenjtalk-plus` に変更**
   - ライブラリ名は `pyopenjtalk` から変更されておらず、[pyopenjtalk](https://github.com/r9y9/pyopenjtalk) 本家同様に `import pyopenjtalk` でインポートできる
   - [pyopenjtalk](https://github.com/r9y9/pyopenjtalk) 本家のドロップイン代替として利用できる
-- **Python 3.10 以降をサポート (3.10 / 3.11 / 3.12 / 3.13 / 3.14)**
+- **Python 3.10 以降をサポート (3.10 / 3.11 / 3.12 / 3.13 / 3.14 / 3.15)**
   - v0.4.1-post9 以降、Python 3.9 のサポートを終了した
   - CI 対象の Python バージョンは 3.11 以降をメインとしている
 - **Windows・macOS (x64 / arm64)・Linux すべての事前ビルド済み wheels を PyPI に公開**
@@ -47,6 +47,7 @@ pyopenjtalk-plus は、各フォークでの改善を一つのコードベース
   - 文脈で決まる語の読みや、辞書の誤読・既定の読みを多数修正 (v0.4.1-post10 以降)
   - 既存エントリのアクセントとアクセント句の区切りを大規模に修正し、学校名の普段の表記 (「〇〇高校」など) を追加 (v0.4.1-post10 以降)
     - 修正内容は `scripts/dictionary_accent_fixes.py` と `scripts/dictionary_school_name_entries.py` で管理している
+  - `unidic-csj.csv` の高コストな漢字語のコストを品詞・文字長別の上限と個別調整で最適化し、熟語・複合語・地名が分割されて誤読される問題を大幅に改善 (v0.4.1-post11 以降)
 - **`pyopenjtalk.run_frontend()` や `pyopenjtalk.g2p()` でも `run_marine=True` を指定し [marine](https://github.com/6gsn/marine) によるアクセント推定を行えるようにした**
   - 以前から `pyopenjtalk.extract_fullcontext()` では marine による AI アクセント推定が可能だったが、`pyopenjtalk.run_frontend()` や `pyopenjtalk.g2p()` にも実装した
     - 「デフォルトの学習済みモデルは JSUT コーパスのみから学習されており、論文に記載されている性能とは異なる」(≒ marine 開発元の LINE 社内では独自の音声コーパスを用いてより高性能な学習済みモデルを作成・運用している) 旨が marine の README に記載されている
@@ -121,7 +122,8 @@ pyopenjtalk-plus は、各フォークでの改善を一つのコードベース
 - **辞書にない漢字・異体字・外来語の読みを改善** (v0.4.1-post10 以降)
   - 辞書にない漢字に Unihan と Sudachi で読みを補い、異体字を通用字体に直して読み、辞書が置き換えた外来語の表記を表層形どおりに戻す
 - **数詞・助数詞の読みとアクセントを改善** (v0.4.1-post10 以降)
-  - 電話番号・郵便番号・号室の桁読み、小数、概数 (「2、3日」)、「〜万円」、0埋めした日付などの読みとアクセントを修正した
+  - 電話番号・郵便番号・号室の桁読み、小数、概数 (「2、3日」)、「〜万円」、0埋めした日付などの読みとアクセントを修正
+  - 位取り数詞 (「百」「千」始まり) や「号車」、括弧付き暦年 (「九十九（同十一）年」など)、地名直後の番地の結合、二の字点「〻」の踊り字処理に対応 (v0.4.1-post11 以降)
 - **フロントエンド API を段階実行可能に分割**
   - MeCab 解析・NJD 処理・後処理を個別に呼び出し、カスタムパイプラインや候補読みの比較が可能になった
   - `run_mecab()` / `run_njd_from_mecab()`: v0.4.1-post4 以降
@@ -133,6 +135,7 @@ pyopenjtalk-plus は、各フォークでの改善を一つのコードベース
     - 初回利用時に [Hugging Face](https://huggingface.co/Aivis-Project/tsqyomi-models) から ONNX モデルがダウンロードされる
   - tsqyomi を有効にした場合は、Sudachi による読み補正と「何」推定用 AI モデルは自動的に無効化され、tsqyomi による選択結果が優先される
   - モデルを v6 に更新し、同形異音語推定性能を大幅に改善 (v0.4.1-post10 以降)
+  - `pyopenjtalk.tsqyomi.load_model()` で ONNX Runtime のスレッド数・メモリアリーナ・`SessionOptions` の指定に対応 (v0.4.1-post11 以降)
 - **フロントエンド共通オプションを整理**
   - 主要 API (`g2p()` / `run_frontend()` / `g2p_mapping()` 等) で共通利用できる主なフラグ:
     - `run_marine`: marine を用いたアクセント推定を行うか
