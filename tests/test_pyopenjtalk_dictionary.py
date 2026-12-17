@@ -836,6 +836,30 @@ def test_region_name_does_not_override_person_name_context() -> None:
     assert "ブショー" not in pyopenjtalk.g2p("守屋武昌防衛局長", kana=True)
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("長き", "ナガキ"),
+        ("長きにわたる", "ナガキニワタル"),
+        ("長き眠り", "ナガキネムリ"),
+        ("長き歴史", "ナガキレキシ"),
+        ("長きにわたりご支援いただいた", "ナガキニワタリゴシエンイタダイタ"),
+        (
+            "この長きにわたる戦いに終止符を打った。",
+            "コノナガキニワタルタタカイニシューシフヲウッタ。",
+        ),
+        ("十年の長きにわたり研究を続けた。", "ジューネンノナガキニワタリケンキューヲツズケタ。"),
+    ],
+)
+def test_nagaki_reads_as_adjective_not_mazegaki_noun(text: str, expected: str) -> None:
+    """
+    「長期」の交ぜ書きに由来する副詞可能名詞の「長き」(「チョウキ」) のコストを引き上げた状態で、
+    単独や連体修飾・文語表現の「長き」が「チョーキ」と誤読されず文語形容詞の「ナガキ」として読まれることを確認する。
+    """
+
+    assert pyopenjtalk.g2p(text, kana=True) == expected
+
+
 def test_man_old_character_keeps_general_and_family_name_uses() -> None:
     """旧字体の「萬」を一般名詞と姓のどちらでもヨロズと読む。"""
 
