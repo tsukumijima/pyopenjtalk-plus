@@ -21,91 +21,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            python-version: '3.10'
-          - os: ubuntu-latest
-            python-version: '3.11'
-          - os: ubuntu-latest
-            python-version: '3.12'
-          - os: ubuntu-latest
-            python-version: '3.13'
-          - os: ubuntu-latest
-            python-version: '3.14'
-          - os: ubuntu-latest
-            python-version: '3.15'
-            allow-failure: true  # onnxruntime が Python 3.15 のビルド済み wheel を未配布
-          - os: macos-latest
-            python-version: '3.10'
-          - os: macos-latest
-            python-version: '3.11'
-          - os: macos-latest
-            python-version: '3.12'
-          - os: macos-latest
-            python-version: '3.13'
-          - os: macos-latest
-            python-version: '3.14'
-          - os: macos-latest
-            python-version: '3.15'
-            allow-failure: true  # onnxruntime が Python 3.15 のビルド済み wheel を未配布
-          - os: windows-latest
-            python-version: '3.10'
-          - os: windows-latest
-            python-version: '3.11'
-          - os: windows-latest
-            python-version: '3.12'
-          - os: windows-latest
-            python-version: '3.13'
-          - os: windows-latest
-            python-version: '3.14'
-          - os: windows-latest
-            python-version: '3.15'
-            allow-failure: true  # onnxruntime が Python 3.15 のビルド済み wheel を未配布
+        # Python のバージョンごとにジョブを分けると macOS Runner が同時に複数要求され、割り当て待ちのまま中止されてしまう
+        # OS ごとに1つのジョブですべてのバージョンをテストする構成とすることで、取得失敗リスクの高い macOS Runner を1つに抑える
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
-    - uses: actions/checkout@v7
-      with:
-        fetch-depth: 0
-        submodules: true
-    # python-version を渡すと、以降の uv が使う Python をその版に固定する
-    - name: Install uv and Python ${{ matrix.python-version }}
-      uses: astral-sh/setup-uv@v10.2.0
-      with:
-        enable-cache: true
-        python-version: ${{ matrix.python-version }}
-    - name: Install dependencies
-      continue-on-error: ${{ matrix.allow-failure || false }}
-      run: |
-        uv sync --locked --group dev
-    - name: Check dependency resolution
-      continue-on-error: ${{ matrix.allow-failure || false }}
-      run: |
-        uv pip check
-    # sys.dic はリリース直前にだけコミットするので、CI では毎回 CSV から辞書をビルドし直してからテストする
-    - name: Build dictionary
-      continue-on-error: ${{ matrix.allow-failure || false }}
-      run: |
-        uv run task build-dictionary
-    - name: Lint with Ruff
-      id: lint_ruff
-      continue-on-error: true
-      run: |
-        uv run ruff check --fix .
-    - name: Type check with Pyright
-      id: lint_pyright
-      continue-on-error: true
-      run: |
-        uv run pyright
-    - name: Fail if lint or type check failed
-      if: ${{ steps.lint_ruff.outcome == 'failure' || steps.lint_pyright.outcome == 'failure' }}
-      continue-on-error: ${{ matrix.allow-failure || false }}
-      run: |
-        exit 1
-    - name: Test g2p
-      continue-on-error: ${{ matrix.allow-failure || false }}
-      run: |
-        uv run python -X utf8 -m pyopenjtalk "あらゆる現実を、すべて自分のほうへねじ曲げたのだ。"
-    - name: Test with pytest
-      continue-on-error: ${{ matrix.allow-failure || false }}
-      run: |
-        uv run task test
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          enable-cache: true
+
+      - name: Test with each Python version
+        run: |
+          failed=0
+          for version in 3.10 3.11 3.12 3.13 3.14 3.15; do
+            echo "::group::Python $version"
+            export UV_PYTHON="$version"
+            version_failed=0
+            if uv sync --locked --group dev; then
+              uv pip check || version_failed=1
+              # sys.dic はリリース直前にだけコミットするので、CI では毎回 CSV から辞書をビルドし直してからテストする
+              uv run --no-sync task build-dictionary || version_failed=1
+              uv run --no-sync ruff check . || version_failed=1
+              uv run --no-sync pyright || version_failed=1
+              uv run --no-sync python -X utf8 -m pyopenjtalk "あらゆる現実を、すべて自分のほうへねじ曲げたのだ。" || version_failed=1
+              uv run --no-sync task test || version_failed=1
+            else
+              version_failed=1
+            fi
+            echo "::endgroup::"
+            if (( version_failed )); then
+              # ONNX Runtime が Python 3.15 用の wheel をまだ配布していない
+              if [[ "$version" == "3.15" ]]; then
+                echo "::warning::Python $version checks failed (allowed)"
+              else
+                echo "::error::Python $version checks failed"
+                failed=1
+              fi
+            fi
+          done
+          exit "$failed"
